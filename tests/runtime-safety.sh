@@ -25,7 +25,10 @@ cat > "$TEST_DIR/fake-self" <<'EOF'
 #!/usr/bin/env bash
 [[ "${1:-}" == _update_check_worker ]] || exit 1
 sleep 2
-cat > "$ZF_UPDATE_CACHE_DIR/update-check" <<'CACHE'
+# Запись через mv, как в самом CLI: `> file` создаёт файл до записи
+# содержимого, и читатель может увидеть пустой кэш.
+tmp="$ZF_UPDATE_CACHE_DIR/.stub.$$"
+cat > "$tmp" <<'CACHE'
 check_state=ok
 flowseal_local=1.10.2
 flowseal_remote=1.10.2
@@ -34,6 +37,7 @@ zapret_remote=v72.13
 sonar_remote=1.2.2
 last_check=9999999999
 CACHE
+mv -f "$tmp" "$ZF_UPDATE_CACHE_DIR/update-check"
 EOF
 chmod +x "$TEST_DIR/fake-self"
 # setsid обязателен: спавн происходит внутри подстановки команды, и без
@@ -107,10 +111,12 @@ status=$(_zf_update_status)
 elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
 [[ "$status" == "проверка…" ]] || { printf 'FAIL: cold cache returned %s\n' "$status" >&2; exit 1; }
 (( elapsed < 1000 )) || { printf 'FAIL: update status blocked for %s ms\n' "$elapsed" >&2; exit 1; }
-[[ ! -f "$ZF_UPDATE_CACHE_DIR/update-check" ]] \
-    || { printf 'FAIL: worker finished before the first status call\n' >&2; exit 1; }
-for _ in {1..60}; do
-    [[ -f "$ZF_UPDATE_CACHE_DIR/update-check" ]] && break
+grep -qs '^check_state=ok' "$ZF_UPDATE_CACHE_DIR/update-check" \
+    && { printf 'FAIL: worker finished before the first status call\n' >&2; exit 1; }
+# Ждём готовое содержимое, а не появление файла: иначе тест ловит гонку
+# между созданием файла и записью данных.
+for _ in {1..100}; do
+    grep -qs '^check_state=ok' "$ZF_UPDATE_CACHE_DIR/update-check" && break
     sleep 0.1
 done
 status=$(_zf_update_status)
