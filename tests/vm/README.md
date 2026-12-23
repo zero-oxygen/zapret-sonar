@@ -34,7 +34,7 @@ and `FORWARD`, followed by complete uninstall cleanup.
 
 ### v1 to v2 migration scenario
 
-`bash tests/vm/run.sh --migration` (default profile `ubuntu-nft`) starts from a
+`bash tests/vm/run.sh --migration` (default profile `ubuntu-nft`; iptables-legacy and SELinux profiles currently cover fresh install and lifecycle only) starts from a
 real 1.4.1 installation and exercises the user-facing upgrade path:
 
 1. The host harness archives the `v1.4.1` tag and builds the current release
