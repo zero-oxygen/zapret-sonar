@@ -548,7 +548,7 @@ cmd_use() {
 
     # Проверка через сам nfqws: он разбирает аргументы своим парсером,
     # ничего не запуская. Ошибка здесь дешевле, чем рестарт-цикл сервиса.
-    zf_verify "$ZF_NFQWS" || die "nfqws отверг аргументы стратегии, конфиг не изменён"
+    zf_verify "$ZF_NFQWS" || die "nfqws2 отверг аргументы стратегии, конфиг не изменён"
 
     if need_root; then
         cmd_apply "$name" "$gf" "$ipset" || exit 1
@@ -565,7 +565,7 @@ cmd_render() {
     _zf_require_root _render
     _zf_lock
     zf_translate "$ZF_STRATEGIES_DIR/$name" "$ZF_BIN_DIR" "$ZF_LISTS_DIR" "$gf" || return 1
-    zf_verify "$ZF_NFQWS" || { printf 'ошибка: nfqws отверг аргументы\n' >&2; return 1; }
+    zf_verify "$ZF_NFQWS" || { printf 'ошибка: nfqws2 отверг аргументы\n' >&2; return 1; }
     zf_write_config "$name" "$gf" "$ipset" || { printf 'ошибка: не удалось записать конфиг\n' >&2; return 1; }
 }
 
@@ -805,7 +805,7 @@ cmd_doctor() {
         [[ "$table" =~ ^[A-Za-z0-9_.-]+$ ]] \
             || { printf 'FAIL (некорректная nftables table)\n'; failed=1; fwtype=invalid; }
         if [[ "$fwtype" != invalid ]] && ! _zf_nfqws_uses_queue "$qnum"; then
-            printf 'FAIL (nfqws не слушает NFQUEUE %s)\n' "$qnum"; failed=1; fwtype=invalid
+            printf 'FAIL (nfqws2 не слушает NFQUEUE %s)\n' "$qnum"; failed=1; fwtype=invalid
         fi
         case "$fwtype" in
             nftables)
@@ -1066,7 +1066,7 @@ cmd_try() {
             printf 'ОШИБКА трансляции\n'; failed+=("$name"); continue
         fi
         if ! zf_verify "$ZF_NFQWS" 2>/dev/null; then
-            printf 'ОШИБКА: nfqws отверг аргументы\n'; failed+=("$name"); continue
+            printf 'ОШИБКА: nfqws2 отверг аргументы\n'; failed+=("$name"); continue
         fi
         if ! zf_write_config "$name" "$gf" "$ipset" 2>/dev/null; then
             printf 'ОШИБКА записи конфига\n'; failed+=("$name"); continue
@@ -2113,8 +2113,8 @@ cmd_uninstall() {
     fi
     if _zf_installed_nfqws_running; then
         _zf_uninstall_restore_service_state "$was_active" "$was_enabled" \
-            || die "после остановки остался nfqws, исходное состояние сервиса восстановить не удалось"
-        die "после остановки сервиса остался процесс nfqws, исходное состояние сервиса восстановлено"
+            || die "после остановки остался nfqws2, исходное состояние сервиса восстановить не удалось"
+        die "после остановки сервиса остался процесс nfqws2, исходное состояние сервиса восстановлено"
     fi
     if [[ -f "$unit" && "$was_enabled" == 1 ]]; then
         if ! systemctl disable "$ZF_SERVICE" 2>/dev/null; then
