@@ -27,6 +27,21 @@ zf_migrate_pending() {
 
 zf_backup_dir() { printf '%s\n' "${ZF_BACKUP_DIR:-/var/backups/zapret-sonar}"; }
 
+# Восстанавливает SELinux-контексты дерева и systemd-юнита, когда SELinux
+# включён (Fedora). Дерево zapret2 копируется из /tmp и сохраняет контекст
+# user_tmp_t, с которым systemd не может запустить init-скрипт (203/EXEC).
+_zf_migrate_restorecon() {
+    local base="$1" unit_path="$2"
+    command -v getenforce >/dev/null 2>&1 || return 0
+    [[ "$(getenforce 2>/dev/null || true)" != Disabled ]] || return 0
+    command -v restorecon >/dev/null 2>&1 || return 1
+    restorecon -R -x "$base" || return 1
+    if [[ -f "$unit_path" && ! -L "$unit_path" ]]; then
+        restorecon "$unit_path" || return 1
+    fi
+    return 0
+}
+
 # zf_do_migrate — полная миграция; вызывается от root.
 zf_do_migrate() {
     _zf_require_root _migrate
@@ -35,6 +50,14 @@ zf_do_migrate() {
     if ! zf_migrate_pending; then
         printf 'миграция не требуется: движок zapret2 уже установлен\n'
         return 0
+    fi
+
+    # Как и install.sh: на хосте с включённым SELinux без restorecon
+    # установка заведомо не запустится, поэтому проверяем это до изменений.
+    if command -v getenforce >/dev/null 2>&1 \
+        && [[ "$(getenforce 2>/dev/null || true)" != Disabled ]] \
+        && ! command -v restorecon >/dev/null 2>&1; then
+        die "миграция: SELinux активен, но не найдена утилита restorecon (пакет policycoreutils)"
     fi
 
     local arch tmp_dir
@@ -115,6 +138,7 @@ zf_do_migrate() {
         else
             restore_ok=0
         fi
+        _zf_migrate_restorecon "$base" "$unit_path" || restore_ok=0
         systemctl daemon-reload >/dev/null 2>&1 || restore_ok=0
         if (( old_active )); then
             systemctl start "$ZF_SERVICE" >/dev/null 2>&1 || restore_ok=0
@@ -266,6 +290,9 @@ zf_do_migrate() {
         rm -f "$base/config"
         printf 'Выберите стратегию заново: sudo sonar try --keep   (или sudo sonar use <имя>)\n' >&2
     fi
+
+    _zf_migrate_restorecon "$base" "$unit_path" \
+        || _zf_migrate_fail "не удалось восстановить SELinux contexts установленных файлов"
 
     if (( old_active )); then
         printf 'Перезапуск сервиса %s...\n' "$ZF_SERVICE"

@@ -107,10 +107,21 @@ curl() {
         *) return 22 ;;
     esac
 }
+EVENTS_LOG="$TEST_DIR/events.log"
+RELABEL_LOG="$TEST_DIR/restorecon.log"
+SELINUX_STATE=Disabled
+RESTORECON_RC=0
+getenforce() { printf '%s\n' "$SELINUX_STATE"; }
+restorecon() {
+    printf '%s\n' "$*" >> "$RELABEL_LOG"
+    printf 'relabel %s\n' "$*" >> "$EVENTS_LOG"
+    return "$RESTORECON_RC"
+}
 SYSTEMCTL_LOG="$TEST_DIR/systemctl.log"
 SYSTEMCTL_RESTART_RC="${SYSTEMCTL_RESTART_RC:-0}"
 systemctl() {
     printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+    printf 'systemctl %s\n' "$*" >> "$EVENTS_LOG"
     case "$1" in
         is-active) printf 'active\n'; return 0 ;;
         is-enabled) printf 'enabled\n'; return 0 ;;
@@ -247,3 +258,53 @@ set -e
 absent=$(find "$ZF_BACKUP_DIR" -name 'pre-v2-*.tar.gz.unit.absent' -print | sort | tail -1)
 [[ -n "$absent" ]]
 printf 'PASS: absent unit is restored as absent\n'
+
+# 8. SELinux enforcing: контексты дерева и юнита восстанавливаются до старта сервиса.
+make_legacy_base "$base"
+SELINUX_STATE=Enforcing
+SYSTEMCTL_RESTART_RC=0
+: > "$RELABEL_LOG"; : > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+sleep 1
+( zf_do_migrate ) > "$TEST_DIR/migrate-selinux.out" 2>&1 || { cat "$TEST_DIR/migrate-selinux.out" >&2; exit 1; }
+grep -qF -- "-R -x $base" "$RELABEL_LOG"
+grep -qF -- "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service" "$RELABEL_LOG"
+relabel_line=$(grep -n '^relabel ' "$EVENTS_LOG" | tail -1 | cut -d: -f1)
+restart_line=$(grep -n '^systemctl restart' "$EVENTS_LOG" | tail -1 | cut -d: -f1)
+[[ -n "$relabel_line" && -n "$restart_line" && "$relabel_line" -lt "$restart_line" ]]
+printf 'PASS: SELinux contexts are restored before the service starts\n'
+
+# 9. SELinux enforcing: откат тоже восстанавливает контексты до запуска v1.
+make_legacy_base "$base"
+SELINUX_STATE=Enforcing
+SYSTEMCTL_RESTART_RC=1
+: > "$RELABEL_LOG"; : > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+sleep 1
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'прежняя установка восстановлена'* ]]
+relabel_line=$(grep -n '^relabel ' "$EVENTS_LOG" | tail -1 | cut -d: -f1)
+start_line=$(grep -n '^systemctl start' "$EVENTS_LOG" | tail -1 | cut -d: -f1)
+[[ -n "$relabel_line" && -n "$start_line" && "$relabel_line" -lt "$start_line" ]]
+[[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
+printf 'PASS: rollback restores SELinux contexts before starting the service\n'
+
+# 10. SELinux enforcing без restorecon: отказ до изменения установки.
+make_legacy_base "$base"
+SELINUX_STATE=Enforcing
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+command() {
+    if [[ "${1:-}" == -v && "${2:-}" == restorecon ]]; then return 1; fi
+    builtin command "$@"
+}
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+unset -f command
+(( rc != 0 ))
+[[ "$out" == *restorecon* ]]
+! grep -q '^stop' "$SYSTEMCTL_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+printf 'PASS: missing restorecon aborts migration before touching the installation\n'
