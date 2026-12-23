@@ -155,9 +155,12 @@ action_use() {
 action_try() {
     printf '\n%sПеребор всех стратегий.%s Сервис будет перезапускаться, связь может прерываться.\n' \
         "$C_WARN" "$C_OFF"
-    printf 'Оставить первую заработавшую? [y/N] '
-    local keep=0 a; read -r a
-    [[ "$a" =~ ^[yYдД]$ ]] && keep=1
+    printf 'Запустить перебор? [y/N] '
+    local a; read -r a || return 0
+    [[ "$a" =~ ^[yYдД]$ ]] || return 0
+    printf 'Оставить первую заработавшую стратегию? [y/N] '
+    local keep=0 k; read -r k || return 0
+    [[ "$k" =~ ^[yYдД]$ ]] && keep=1
     printf '\n'
     if (( keep )); then
         sudo "$CLI" try --keep
@@ -197,16 +200,16 @@ action_site() {
         'Удалить домен')
             d=$("$CLI" site --list 2>/dev/null | fzf --color="$FZF_COLOR" --height=60% --border=rounded --prompt='удалить > ')
             [[ -n "$d" ]] || return 0
-            "$CLI" site --remove "$d" ;;
+            "$CLI" site --remove "$d" || { pause; return 0; } ;;
         'Добавить домен')
             printf '\n%sДомен%s (поддомены учитываются автоматически): ' "$C_ACC" "$C_OFF"
-            read -r d
+            read -r d || return 0
             [[ -n "$d" ]] || return 0
-            "$CLI" site "$d" ;;
+            "$CLI" site "$d" || { pause; return 0; } ;;
         *) return 0 ;;
     esac
     printf '\nПерезапустить сервис сейчас? [y/N] '
-    local a; read -r a
+    local a; read -r a || return 0
     [[ "$a" =~ ^[yYдД]$ ]] && sudo "$CLI" restart
     pause
 }
@@ -214,7 +217,7 @@ action_site() {
 action_self_update() {
     printf '\n%sОбновление zapret-sonar с GitHub%s\n\n' "$C_ACC" "$C_OFF"
     printf 'Продолжить? [y/N] '
-    local a; read -r a
+    local a; read -r a || return 0
     [[ "$a" =~ ^[yYдД]$ ]] || return 0
     "$CLI" self-update
     pause
@@ -225,7 +228,7 @@ action_rollback() {
     snapshot=$("$CLI" _snapshot_ids 2>/dev/null | fzf --color="$FZF_COLOR" --height=50% --border=rounded --prompt='snapshot > ')
     [[ -n "$snapshot" ]] || return 0
     printf '\n%sПереключить Flowseal на %s?%s [y/N] ' "$C_WARN" "$snapshot" "$C_OFF"
-    local a; read -r a
+    local a; read -r a || return 0
     [[ "$a" =~ ^[yYдД]$ ]] || return 0
     "$CLI" rollback "$snapshot"
     pause
@@ -236,7 +239,7 @@ action_update() {
     printf 'Будут обновлены списки доменов, бинарные дампы и стратегии .bat.\n'
     printf 'Ваши пользовательские файлы (*-user.txt) останутся нетронутыми.\n\n'
     printf 'Продолжить? [y/N] '
-    local a; read -r a
+    local a; read -r a || return 0
     [[ "$a" =~ ^[yYдД]$ ]] || return 0
     printf '\n'
     "$CLI" update
@@ -248,7 +251,7 @@ action_upgrade() {
     printf 'Будет загружено новое дерево zapret2 (nfqws2, ip2net, mdig, lua/),\n'
     printf 'проверен sha256 и заменён с перезапуском сервиса.\n\n'
     printf 'Продолжить? [y/N] '
-    local a; read -r a
+    local a; read -r a || return 0
     [[ "$a" =~ ^[yYдД]$ ]] || return 0
     printf '\n'
     "$CLI" upgrade

@@ -165,3 +165,22 @@ set -e
 [[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
 [[ -f "$base/zapret-sonar/marker" ]]
 printf 'PASS: failed service start restores the previous installation\n'
+
+# 4. Активный сервис и прежняя стратегия, которой нет в новом наборе:
+#    миграция отменяется и восстанавливает v1, а не оставляет хост без обхода.
+make_legacy_base "$base"
+sed -i 's/^# zapret-sonar-strategy: general\.bat$/# zapret-sonar-strategy: missing.bat/' "$base/config"
+missing_config_sha=$(sha256sum "$base/config")
+SYSTEMCTL_RESTART_RC=0
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'прежняя установка восстановлена'* ]]
+[[ -x "$base/nfq/nfqws" ]]
+[[ ! -e "$base/nfq2/nfqws2" ]]
+[[ "$(readlink "$base/flowseal-current")" == .flowseal-releases/1.10.4-old ]]
+[[ "$(cat "$base/.flowseal-version")" == 1.10.4 ]]
+[[ "$(sha256sum "$base/config")" == "$missing_config_sha" ]]
+[[ -f "$base/zapret-sonar/marker" ]]
+printf 'PASS: missing previous strategy restores the active v1 installation\n'
