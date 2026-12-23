@@ -12,11 +12,12 @@
 
 A Linux wrapper for GNU/Linux systems with `systemd`, built around [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x strategies. It translates Flowseal `.bat` strategies (profiles + Lua) into `nfqws2` arguments and manages installation, selection, checks, and updates.
 
-> Version 2.0.0 runs on zapret2 and Flowseal 2.x. An existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x) is migrated to zapret2 by `sudo sonar migrate` — see [Migration from 1.x](#migration-from-1x-zapret-v1).
+> Version 2.0.0 runs on zapret2 and Flowseal 2.x. To migrate an existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x), run `sonar self-update --version 2.0.0` on 1.4.1, then `sudo sonar migrate`. See [Migration from 1.x](#migration-from-1x-zapret-v1).
 
 ## Navigation
 
 - [Quick start](#quick-start)
+- [Migration from 1.x](#migration-from-1x-zapret-v1)
 - [What it is and is not](#what-it-is-and-is-not)
 - [If it does not work](#if-it-does-not-work)
 - [Requirements](#requirements)
@@ -50,22 +51,22 @@ The documented installation path intentionally uses a checkout instead of `curl 
 
 An existing zapret-sonar 1.x installation is moved to zapret2 and Flowseal 2.x without a manual reinstall:
 
-1. `sonar self-update` on 1.4.1 updates only the wrapper code to 2.0.0 (the engine stays zapret v1).
-2. A second `sonar self-update` (or `sudo sonar migrate`) detects the zapret v1 engine and performs the migration: it saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service. On failure the previous installation is restored from the backup.
-3. If the previous strategy is missing from Flowseal 2.x: with an active service the migration is cancelled and the previous installation is restored; with a stopped service the migrated installation is left without a config — choose a strategy again (`sudo sonar try --keep`).
+1. On zapret-sonar 1.4.1, run `sonar self-update --version 2.0.0`. It updates only the wrapper code to 2.0.0; the engine stays zapret v1.
+2. Then run `sudo sonar migrate` (or `sonar self-update` again). It downloads and verifies zapret2 v1.0.9 and Flowseal 2.0.0, saves `/opt/zapret` and the systemd unit under `/var/backups/zapret-sonar/pre-v2-*`, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service if it was running. On failure the installation and unit are restored from the backup.
+3. If the service was running and the previous strategy is missing from Flowseal 2.0.0 or its config cannot be built, the migration is cancelled and the previous installation is restored. If the service was stopped, the migrated installation is left without a config; choose a strategy again (`sudo sonar try --keep`).
 
 Before migrating, it is useful to save the current state (`sonar export-diagnostic`, a copy of `config`, `*-user.txt`).
 
 ## What it is and is not
 
 - A GNU/Linux tool built around `systemd`, `nfqws2`, and nftables.
-- Supported scope is Linux with `systemd`; OpenRC, runit, s6, dinit, and other init systems are not supported currently.
+- Requires Linux with `systemd`; OpenRC, runit, s6, dinit, and other init systems are not supported currently.
 - Not a VPN or proxy: traffic is not routed through a third-party server.
 - Compatibility is verified with zapret2 v1.0.9 and Flowseal 2.0.0 (all 24 strategies). Strategies from other Flowseal 2.x versions may use unsupported constructs; the translator then fails with the file and element while leaving the active set untouched.
 - Not an independent strategy collection: strategies and lists come from Flowseal.
 - Results depend on the provider, blocking method, and protocol.
 - Do not install it over another zapret deployment: processes and NFQUEUE rules will conflict.
-- To explicitly migrate an unmanaged plain zapret v1 deployment (not zapret-sonar), use `sudo env MIGRATE_ZAPRET=1 ./install.sh`; otherwise the installer stops. A managed zapret-sonar 1.x installation is migrated by `sudo sonar migrate`.
+- To explicitly migrate an unmanaged plain zapret v1 deployment (not zapret-sonar), use `sudo env MIGRATE_ZAPRET=1 ./install.sh`; otherwise the installer stops. A managed zapret-sonar 1.x installation is migrated as described in [Migration from 1.x](#migration-from-1x-zapret-v1).
 - `sonar check` tests specific HTTP/CDN targets and, when supported by the installed `curl`, probes Discord over HTTP/3 without TCP fallback. Success does not prove that Discord Voice, YouTube video, or zapret itself is working.
 
 ## If it does not work
@@ -159,7 +160,7 @@ The process exit status matches the command result: `0` means success and a non-
 sonar-tui
 ```
 
-The [fzf](https://github.com/junegunn/fzf)-based TUI shows service and update state, provides strategy previews, runs checks, and changes settings. If `fzf` is not installed, use the CLI or install `fzf` separately. Update checks do not block the interface: on a cold cache the header automatically changes from “checking…” to the result. Live header updates require an fzf version with `bg-transform-header`; older versions update after the menu is redrawn.
+The [fzf](https://github.com/junegunn/fzf)-based TUI shows service and update state, lets you inspect strategy parameters before choosing, runs checks, and changes settings. If `fzf` is not installed, use the CLI or install `fzf` separately. Update checks do not block the interface: while the check runs the header shows “checking…”, then the result. Live header updates require an fzf version with `bg-transform-header`; older versions update after the menu is redrawn.
 
 The settings section can add, list, and remove user sites, update Flowseal, roll snapshots back, and update both the engine and zapret-sonar itself.
 
@@ -208,7 +209,7 @@ If Flowseal is temporarily unavailable, the active tree keeps working. List reta
 - The executable shell config is generated only from sanitized strategy data.
 - zapret2 binaries (`nfqws2`, `ip2net`, `mdig`) are verified against the upstream release `sha256sum.txt`; `lua/`, `init.d/`, and `common/` are not listed there and are fetched over TLS.
 - Self-update uses a dedicated release archive and `SHA256SUMS`, validating structure and syntax before an atomic version switch.
-- The release asset is built reproducibly only after the exact tag commit passes the test suite. The workflow creates a draft release; after its Russian-first notes are reviewed, it is published manually and makes its tag and assets immutable.
+- The release asset is built reproducibly only after the exact tag commit passes the test suite. GitHub Actions tests the tagged commit, builds the archive, and creates a draft release. The release is published manually.
 - Flowseal does not publish a checksum file; its archive is fetched over TLS and validated structurally.
 - All operations that mutate config, lists, snapshots, binaries, or service state use one root-owned lock.
 
@@ -230,7 +231,7 @@ If Flowseal is temporarily unavailable, the active tree keeps working. List reta
 zapret-sonar                 CLI
 zapret-sonar-tui             fzf TUI
 install.sh                   installer
-lib/translate.sh             .bat -> NFQWS_OPT parser
+lib/translate.sh             .bat -> NFQWS2_OPT parser
 lib/zconfig.sh               config generation and ipset modes
 lib/health.sh                HTTP/content checks, baseline, and scoring
 lib/flowseal.sh              staging, activation, rollback, and pruning
@@ -244,8 +245,8 @@ contrib/bash-completion.sh   bash completion
 
 ## Credits
 
-- [bol-van/zapret2](https://github.com/bol-van/zapret2) — DPI bypass engine (Lua strategies)
-- [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — strategies
+- [bol-van/zapret2](https://github.com/bol-van/zapret2): DPI bypass engine (Lua strategies)
+- [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube): strategies
 
 ## License
 
