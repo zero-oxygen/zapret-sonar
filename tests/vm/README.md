@@ -32,6 +32,27 @@ and verify that preflight rejects a missing `ipset`. With `ipset` installed,
 require one TCP and one UDP NFQUEUE 200 rule in each of `POSTROUTING`, `INPUT`,
 and `FORWARD`, followed by complete uninstall cleanup.
 
+### v1 to v2 migration scenario
+
+`bash tests/vm/run.sh --migration` (default profile `ubuntu-nft`) starts from a
+real 1.4.1 installation and exercises the user-facing upgrade path:
+
+1. The host harness archives the `v1.4.1` tag and builds the current release
+   asset with `scripts/build-release.sh`; the local repository must have that
+   tag. Upstream v1 archives (zapret v72.13, Flowseal 1.10.2) and the v2 ones are
+   pinned in `migration-upstream.tsv`. The curl fixture also serves the locally
+   built release asset and answers GitHub's latest-release API from the pinned
+   tags, so the guest never talks to the network.
+2. The guest installs v1.4.1 from the tag, applies `general.bat`, enables the
+   service, and adds a marker to a user list.
+3. `sonar self-update --version 2.0.0` switches only the wrapper code; the
+   pending guard must block `sonar use` and point at `sonar migrate`.
+4. A second `sonar self-update` performs the migration (zapret2 engine,
+   Flowseal 2.0.0, preserved strategy, user lists and autostart, active service,
+   root-owned `pre-v2-*.tar.gz` backup with mode 600 containing the old `nfqws`).
+5. `sonar validate --json` (24/24), `sonar doctor`, NFQUEUE 200 rules, and
+   `sonar uninstall` cleanup must pass.
+
 Capture `systemctl`, `journalctl`, process argv, firewall rules, and
 `/proc/net/netfilter/nfnetlink_queue` on the first failure. Retries are diagnostic
 only and do not replace the first failed result.
@@ -59,9 +80,11 @@ bash tests/vm/run.sh ubuntu-nft
 bash tests/vm/run.sh arch-nft
 bash tests/vm/run.sh ubuntu-iptables-legacy
 bash tests/vm/run.sh fedora-nft
+bash tests/vm/run.sh --migration ubuntu-nft
 ```
 
-Pinned inputs are declared in `images.tsv` and `upstream.tsv`. Downloads and
+Pinned inputs are declared in `images.tsv`, `upstream.tsv`, and
+`migration-upstream.tsv`. Downloads and
 prepared images are stored under `${XDG_CACHE_HOME:-~/.cache}/zapret-sonar/`.
 The production installer runs unchanged in the guest, while an allowlisted curl
 fixture serves the exact verified upstream archives so a later upstream mutation

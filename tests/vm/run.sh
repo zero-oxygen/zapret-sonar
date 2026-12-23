@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 IMAGE_MANIFEST="$SCRIPT_DIR/images.tsv"
 UPSTREAM_MANIFEST="$SCRIPT_DIR/upstream.tsv"
+MIGRATION_MANIFEST="$SCRIPT_DIR/migration-upstream.tsv"
 CACHE_DIR="${ZF_VM_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zapret-sonar/vm-images}"
 INPUT_DIR="${ZF_VM_INPUT_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/zapret-sonar/vm-inputs}"
 ARTIFACT_ROOT="${ZF_VM_ARTIFACT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/zapret-sonar/vm-artifacts}"
@@ -30,6 +31,8 @@ SSH_OPTIONS=()
 SCP_OPTIONS=()
 PARALLEL_DIR=""
 CHILD_PIDS=()
+PHASE="lifecycle"
+VERSION=""
 
 die() {
     printf 'VM harness error: %s\n' "$*" >&2
@@ -87,6 +90,21 @@ validate_manifests() {
         names+="$name "; files+="$file "; count=$((count + 1))
     done < "$UPSTREAM_MANIFEST"
     [[ "$count" == 3 ]] || die "unexpected number of VM upstream inputs: $count"
+
+    local m_names=" " m_files=" " m_count=0
+    while IFS=$'\t' read -r name file url checksum extra; do
+        [[ -n "$name" && "$name" != \#* ]] || continue
+        [[ -z "${extra:-}" && "$name" =~ ^[a-z0-9][a-z0-9-]*$ && "$file" == "${file##*/}" ]] \
+            || die "invalid VM migration manifest row"
+        [[ "$url" == https://* && "$checksum" =~ ^[0-9a-f]{64}$ ]] || die "invalid VM migration manifest input"
+        [[ "$m_names" != *" $name "* && "$m_files" != *" $file "* ]] || die "duplicate VM migration name or file"
+        if awk -F '\t' -v n="$name" '$1 == n && $1 !~ /^#/ { found=1 } END { exit !found }' "$UPSTREAM_MANIFEST"; then
+            grep -qxF "$name"$'\t'"$file"$'\t'"$url"$'\t'"$checksum" "$UPSTREAM_MANIFEST" \
+                || die "VM migration manifest row disagrees with the upstream manifest: $name"
+        fi
+        m_names+="$name "; m_files+="$file "; m_count=$((m_count + 1))
+    done < "$MIGRATION_MANIFEST"
+    [[ "$m_count" == 7 ]] || die "unexpected number of VM migration inputs: $m_count"
 }
 
 download_verified() {
@@ -109,10 +127,13 @@ download_verified() {
 prepare_inputs() {
     install -d -m 0755 "$CACHE_DIR" "$INPUT_DIR"
     local name file url checksum
-    while IFS=$'\t' read -r name file url checksum; do
-        [[ -n "$name" && "$name" != \#* ]] || continue
-        download_verified "$INPUT_DIR/$file" "$url" "$checksum"
-    done < "$UPSTREAM_MANIFEST"
+    local manifest
+    for manifest in "$UPSTREAM_MANIFEST" "$MIGRATION_MANIFEST"; do
+        while IFS=$'\t' read -r name file url checksum; do
+            [[ -n "$name" && "$name" != \#* ]] || continue
+            download_verified "$INPUT_DIR/$file" "$url" "$checksum"
+        done < "$manifest"
+    done
 }
 
 stop_vm() {
@@ -166,6 +187,7 @@ cleanup() {
             cp -a "$WORK_DIR/qemu.log" "$destination/" 2>/dev/null || true
             cp -a "$WORK_DIR/provision.log" "$destination/" 2>/dev/null || true
             cp -a "$WORK_DIR/lifecycle.log" "$destination/" 2>/dev/null || true
+            cp -a "$WORK_DIR/migration.log" "$destination/" 2>/dev/null || true
             printf 'Failure artifacts: %s\n' "$destination" >&2
         fi
         rm -rf "$WORK_DIR"
@@ -179,9 +201,22 @@ make_source_archive() {
         git -C "$PROJECT_DIR" ls-files -z --cached
         printf '%s\0' \
             tests/vm/curl-fixture.sh tests/vm/guest.sh tests/vm/images.tsv \
-            tests/vm/prepare-guest.sh tests/vm/run.sh tests/vm/upstream.tsv \
-            tests/vm-manifests.sh
+            tests/vm/migration-upstream.tsv tests/vm/prepare-guest.sh tests/vm/run.sh \
+            tests/vm/upstream.tsv tests/vm-manifests.sh
     } | sort -zu | tar --null -czf "$WORK_DIR/project.tar.gz" -C "$PROJECT_DIR" -T -
+}
+
+make_legacy_archive() {
+    git -C "$PROJECT_DIR" rev-parse -q --verify 'v1.4.1^{commit}' >/dev/null \
+        || die 'migration VM phase requires the v1.4.1 tag locally'
+    git -C "$PROJECT_DIR" archive --format=tar.gz v1.4.1 > "$WORK_DIR/legacy.tar.gz"
+}
+
+make_release_asset() {
+    local asset_dir="$WORK_DIR/release-asset"
+    SOURCE_DATE_EPOCH=0 bash "$PROJECT_DIR/scripts/build-release.sh" "$asset_dir" >/dev/null
+    [[ -f "$asset_dir/zapret-sonar-v$VERSION.tar.gz" && -f "$asset_dir/SHA256SUMS" ]] \
+        || die 'release asset build did not produce the expected files'
 }
 
 make_seed() {
@@ -256,15 +291,16 @@ reboot_guest() {
 
 run_guest_phase() {
     local log="$WORK_DIR/lifecycle.log" rc
-    printf 'Running lifecycle checks for %s\n' "$PROFILE"
+    [[ "$PHASE" == migration ]] && log="$WORK_DIR/migration.log"
+    printf 'Running %s checks for %s\n' "$PHASE" "$PROFILE"
     set +e
     timeout --foreground "$LIFECYCLE_TIMEOUT" ssh "${SSH_OPTIONS[@]}" "$SSH_USER@127.0.0.1" \
-        "sudo env ZF_VM_PROFILE='$PROFILE' ZF_VM_INPUT_DIR='/home/$SSH_USER/zapret-sonar-vm/inputs' ZF_VM_RUN_DIR='/home/$SSH_USER/zapret-sonar-vm' timeout --foreground --kill-after=10 $((LIFECYCLE_TIMEOUT - 30)) bash '/home/$SSH_USER/zapret-sonar-vm/source/tests/vm/guest.sh' lifecycle" \
+        "sudo env ZF_VM_PROFILE='$PROFILE' ZF_VM_INPUT_DIR='/home/$SSH_USER/zapret-sonar-vm/inputs' ZF_VM_RUN_DIR='/home/$SSH_USER/zapret-sonar-vm' timeout --foreground --kill-after=10 $((LIFECYCLE_TIMEOUT - 30)) bash '/home/$SSH_USER/zapret-sonar-vm/source/tests/vm/guest.sh' $PHASE" \
         >"$log" 2>&1
     rc=$?
     set -e
     if (( rc != 0 )); then
-        printf 'Lifecycle failed for %s (exit %d); final log lines:\n' "$PROFILE" "$rc" >&2
+        printf '%s failed for %s (exit %d); final log lines:\n' "$PHASE" "$PROFILE" "$rc" >&2
         tail -n 80 "$log" >&2
     fi
     return "$rc"
@@ -273,11 +309,20 @@ run_guest_phase() {
 copy_guest_inputs() {
     ssh_vm 30 'rm -rf "$HOME/zapret-sonar-vm" && mkdir -p "$HOME/zapret-sonar-vm/source" "$HOME/zapret-sonar-vm/inputs"'
     scp_vm 60 "$WORK_DIR/project.tar.gz" "$SSH_USER@127.0.0.1:zapret-sonar-vm/"
-    local name file url checksum
-    while IFS=$'\t' read -r name file url checksum; do
-        [[ -n "$name" && "$name" != \#* ]] || continue
-        scp_vm 60 "$INPUT_DIR/$file" "$SSH_USER@127.0.0.1:zapret-sonar-vm/inputs/"
-    done < "$UPSTREAM_MANIFEST"
+    local manifest name file url checksum
+    for manifest in "$UPSTREAM_MANIFEST" "$MIGRATION_MANIFEST"; do
+        while IFS=$'\t' read -r name file url checksum; do
+            [[ -n "$name" && "$name" != \#* ]] || continue
+            scp_vm 60 "$INPUT_DIR/$file" "$SSH_USER@127.0.0.1:zapret-sonar-vm/inputs/"
+        done < "$manifest"
+    done
+    if [[ "$PHASE" == migration ]]; then
+        ssh_vm 30 'mkdir -p "$HOME/zapret-sonar-vm/inputs/release-asset"'
+        scp_vm 60 "$WORK_DIR/legacy.tar.gz" "$SSH_USER@127.0.0.1:zapret-sonar-vm/"
+        scp_vm 60 "$WORK_DIR/release-asset/zapret-sonar-v$VERSION.tar.gz" \
+            "$WORK_DIR/release-asset/SHA256SUMS" \
+            "$SSH_USER@127.0.0.1:zapret-sonar-vm/inputs/release-asset/"
+    fi
     ssh_vm 30 'tar -xzf "$HOME/zapret-sonar-vm/project.tar.gz" -C "$HOME/zapret-sonar-vm/source"'
 }
 
@@ -437,7 +482,12 @@ run_profile() {
 
     WORK_DIR=$(mktemp -d "/tmp/zapret-sonar-vm-$PROFILE.XXXXXX")
     install -d -m 0700 "$WORK_DIR/artifacts"
+    VERSION=$(sed -n 's/^version=//p' "$PROJECT_DIR/RELEASE")
     make_source_archive
+    if [[ "$PHASE" == migration ]]; then
+        make_legacy_archive
+        make_release_asset
+    fi
     make_seed
     overlay="$WORK_DIR/overlay.qcow2"
     qemu-img create -q -f qcow2 -F qcow2 -b "$backing" "$overlay"
@@ -506,7 +556,7 @@ run_profiles_parallel() {
         for (( slot=0; slot<jobs && index<${#profiles[@]}; slot++, index++ )); do
             profile="${profiles[$index]}"
             log="$PARALLEL_DIR/$profile.log"
-            ZF_VM_WORKER=1 bash "$0" "$profile" >"$log" 2>&1 &
+            ZF_VM_WORKER=1 ZF_VM_PHASE="$PHASE" bash "$0" "$profile" >"$log" 2>&1 &
             pid=$!
             CHILD_PIDS+=("$pid")
             batch_profiles+=("$profile")
@@ -530,7 +580,7 @@ run_profiles_parallel() {
 }
 
 usage() {
-    printf 'Usage: %s [--jobs 1|2] [--prepare-images|--rebuild-images|--probe-reboot] [profile ...]\n' "$0"
+    printf 'Usage: %s [--jobs 1|2] [--migration] [--prepare-images|--rebuild-images|--probe-reboot] [profile ...]\n' "$0"
     printf 'Profiles:\n'
     awk -F '\t' '$1 !~ /^#/ && NF { printf "  %s\n", $1 }' "$IMAGE_MANIFEST"
 }
@@ -540,6 +590,7 @@ main() {
     validate_manifests
     if [[ "${ZF_VM_WORKER:-0}" == 1 ]]; then
         [[ $# == 1 ]] || die 'internal worker requires one profile'
+        [[ "${ZF_VM_PHASE:-lifecycle}" == migration ]] && PHASE=migration
         prepare_inputs
         run_profile "$1"
         return
@@ -555,6 +606,7 @@ main() {
                 jobs="$2"
                 shift 2
                 ;;
+            --migration) PHASE=migration; shift ;;
             --prepare-images) prepare_only=1; shift ;;
             --rebuild-images) prepare_only=1; rebuild=1; shift ;;
             --probe-reboot) probe_only=1; shift ;;
@@ -563,7 +615,13 @@ main() {
         esac
     done
     [[ "$jobs" == 1 || "$jobs" == 2 ]] || die '--jobs must be 1 or 2'
-    (( ${#profiles[@]} > 0 )) || profiles=(ubuntu-nft arch-nft ubuntu-iptables-legacy fedora-nft)
+    if (( ${#profiles[@]} == 0 )); then
+        if [[ "$PHASE" == migration ]]; then
+            profiles=(ubuntu-nft)
+        else
+            profiles=(ubuntu-nft arch-nft ubuntu-iptables-legacy fedora-nft)
+        fi
+    fi
     local profile
     for profile in "${profiles[@]}"; do
         manifest_row "$IMAGE_MANIFEST" "$profile" >/dev/null || die "unknown profile: $profile"

@@ -15,7 +15,7 @@ while (( $# > 0 )); do
             shift 2
             ;;
         -f|-s|-S|-L|--fail|--silent|--show-error|--location|--retry-all-errors) shift ;;
-        --retry)
+        --retry|-m|--max-time)
             (( $# >= 2 )) || exit 2
             [[ "$2" =~ ^[0-9]+$ ]] || exit 2
             shift 2
@@ -26,8 +26,39 @@ while (( $# > 0 )); do
     esac
 done
 
-[[ -n "$out" && -n "$url" && "$url_count" == 1 ]] || exit 2
+[[ -n "$url" && "$url_count" == 1 ]] || exit 2
+
+# GitHub "latest release" API used by update checks and migration. The tag
+# comes from the pinned manifest so the VM never talks to the network.
+case "$url" in
+    https://api.github.com/repos/bol-van/zapret2/releases/latest) repo_name=zapret2 ;;
+    https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest) repo_name=flowseal ;;
+    *) repo_name="" ;;
+esac
+if [[ -n "$repo_name" ]]; then
+    tag=$(awk -F '\t' -v n="$repo_name" '$1 == n && $1 !~ /^#/ { print $3; exit }' "$MANIFEST" \
+        | sed -E 's#.*/download/([^/]+)/.*#\1#')
+    [[ -n "$tag" ]] || { printf 'VM fixture has no pinned tag for %s\n' "$repo_name" >&2; exit 22; }
+    if [[ -n "$out" ]]; then
+        printf '{"tag_name":"%s"}\n' "$tag" > "$out"
+    else
+        printf '{"tag_name":"%s"}\n' "$tag"
+    fi
+    exit 0
+fi
+
+[[ -n "$out" ]] || exit 2
 source_file=$(awk -F '\t' -v url="$url" '$1 !~ /^#/ && $3 == url { print $2; found=1; exit } END { if (!found) exit 1 }' "$MANIFEST") || {
+    # Self-update/migration fixtures: the locally built release asset.
+    case "$url" in
+        https://github.com/zero-oxygen/zapret-sonar/releases/download/v*/zapret-sonar-v*.tar.gz|https://github.com/zero-oxygen/zapret-sonar/releases/download/v*/SHA256SUMS)
+            asset=${url##*/}
+            if [[ -f "$ZF_VM_INPUT_DIR/release-asset/$asset" ]]; then
+                install -m 0644 "$ZF_VM_INPUT_DIR/release-asset/$asset" "$out"
+                exit 0
+            fi
+            ;;
+    esac
     printf 'unexpected VM fixture URL: %s\n' "$url" >&2
     exit 22
 }
