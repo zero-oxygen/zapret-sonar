@@ -27,12 +27,18 @@ CLI="${TUI_INSTALL_ROOT:-$TUI_DIR}/zapret-sonar"
 [[ -x "$CLI" ]] || { printf 'не найден zapret-sonar рядом с TUI: %s\n' "$CLI" >&2; exit 1; }
 command -v fzf >/dev/null 2>&1 || { printf 'нужен fzf: pacman -S fzf\n' >&2; exit 1; }
 
-# fzf без --color использует цвета терминала. Это намеренно: Tokyo Night
-# или любая другая тема терминала применяется автоматически, а хардкод
-# RGB-значений ломался бы на светлых темах.
+# Палитра Tokyo Night задана явно: встроенная тема fzf по умолчанию берёт
+# 256-индексные цвета из темы терминала, а динамические темы бывают
+# монохромными — меню и предпросмотр теряли все акценты. bg:-1 оставляет
+# фон терминала (и его прозрачность) нетронутым.
+FZF_COLOR='fg:#c0caf5,bg:-1,hl:#7aa2f7,fg+:#c0caf5,bg+:#292e42,hl+:#7dcfff,info:#7aa2f7,border:#3b4261,label:#7aa2f7,query:#c0caf5,prompt:#7aa2f7,pointer:#bb9af7,marker:#9ece6a,spinner:#7dcfff,header:#7aa2f7,separator:#3b4261,scrollbar:#3b4261'
 
-C_DIM=$'\033[2m'; C_OK=$'\033[32m'; C_BAD=$'\033[31m'
-C_ACC=$'\033[34m'; C_WARN=$'\033[33m'; C_OFF=$'\033[0m'
+C_DIM=$'\033[2m'
+C_OK=$'\033[38;2;158;206;106m'
+C_BAD=$'\033[38;2;247;118;142m'
+C_ACC=$'\033[38;2;122;162;247m'
+C_WARN=$'\033[38;2;224;175;104m'
+C_OFF=$'\033[0m'
 
 # Разделители между группами пунктов. Префикс не даст fzf найти их поиском,
 # а «──» вместо «───» делает их короче выбираемых строк — визуально группируют.
@@ -125,7 +131,7 @@ pick_strategy() {
     header='Enter — применить · Esc — отмена'
     [[ -n "$cur" ]] && header+=$'\n'"сейчас: $cur"
     "$CLI" _list 2>/dev/null \
-        | fzf --no-multi --height=100% --border=rounded \
+        | fzf --color="$FZF_COLOR" --no-multi --height=100% --border=rounded \
               --prompt='стратегия > ' \
               --header="$header" \
               --header-first \
@@ -164,7 +170,7 @@ action_try() {
 action_gamefilter() {
     local cur; cur=$("$CLI" gamefilter 2>/dev/null)
     local m
-    m=$(printf 'off\ntcp\nudp\nboth\n' | fzf --height=40% --border=rounded \
+    m=$(printf 'off\ntcp\nudp\nboth\n' | fzf --color="$FZF_COLOR" --height=40% --border=rounded \
         --prompt='gamefilter > ' \
         --header="сейчас: ${cur:-off} · обход для игр (порты >1023)")
     [[ -z "$m" ]] && return 0
@@ -175,7 +181,7 @@ action_gamefilter() {
 action_ipset() {
     local cur; cur=$("$CLI" ipset 2>/dev/null)
     local m
-    m=$(printf 'none\nloaded\nany\n' | fzf --height=40% --border=rounded \
+    m=$(printf 'none\nloaded\nany\n' | fzf --color="$FZF_COLOR" --height=40% --border=rounded \
         --prompt='ipset > ' \
         --header="сейчас: ${cur:-?} · none — не фильтровать, loaded — по списку, any — все IP (ломает сайты)")
     [[ -z "$m" ]] && return 0
@@ -185,11 +191,11 @@ action_ipset() {
 
 action_site() {
     local action d
-    action=$(printf 'Добавить домен\nУдалить домен\nПоказать список\n' | fzf --height=40% --border=rounded --prompt='сайты > ')
+    action=$(printf 'Добавить домен\nУдалить домен\nПоказать список\n' | fzf --color="$FZF_COLOR" --height=40% --border=rounded --prompt='сайты > ')
     case "$action" in
         'Показать список') "$CLI" site --list; pause; return ;;
         'Удалить домен')
-            d=$("$CLI" site --list 2>/dev/null | fzf --height=60% --border=rounded --prompt='удалить > ')
+            d=$("$CLI" site --list 2>/dev/null | fzf --color="$FZF_COLOR" --height=60% --border=rounded --prompt='удалить > ')
             [[ -n "$d" ]] || return 0
             "$CLI" site --remove "$d" ;;
         'Добавить домен')
@@ -216,7 +222,7 @@ action_self_update() {
 
 action_rollback() {
     local snapshot
-    snapshot=$("$CLI" _snapshot_ids 2>/dev/null | fzf --height=50% --border=rounded --prompt='snapshot > ')
+    snapshot=$("$CLI" _snapshot_ids 2>/dev/null | fzf --color="$FZF_COLOR" --height=50% --border=rounded --prompt='snapshot > ')
     [[ -n "$snapshot" ]] || return 0
     printf '\n%sПереключить Flowseal на %s?%s [y/N] ' "$C_WARN" "$snapshot" "$C_OFF"
     local a; read -r a
@@ -238,7 +244,7 @@ action_update() {
 }
 
 action_upgrade() {
-    printf '\n%sОбновление движка zapret с GitHub%s\n' "$C_ACC" "$C_OFF"
+    printf '\n%sОбновление движка zapret2 с GitHub%s\n' "$C_ACC" "$C_OFF"
     printf 'Будет загружено новое дерево zapret2 (nfqws2, ip2net, mdig, lua/),\n'
     printf 'проверен sha256 и заменён с перезапуском сервиса.\n\n'
     printf 'Продолжить? [y/N] '
@@ -251,7 +257,7 @@ action_upgrade() {
 
 action_service() {
     local m
-    m=$(printf 'restart\nstart\nstop\nenable (автозапуск)\ndisable (без автозапуска)\n' | fzf --height=40% --border=rounded \
+    m=$(printf 'restart\nstart\nstop\nenable (автозапуск)\ndisable (без автозапуска)\n' | fzf --color="$FZF_COLOR" --height=40% --border=rounded \
         --prompt='сервис > ')
     [[ -z "$m" ]] && return 0
     m="${m%% *}"
@@ -265,7 +271,7 @@ main_menu() {
     local choice refresh_cmd
     local -a refresh_opt=()
     printf -v refresh_cmd 'sleep 0.2; %q --header-wait' "${BASH_SOURCE[0]}"
-    if printf 'x\n' | fzf --bind='start:bg-transform-header(echo test)' --filter=x >/dev/null 2>&1; then
+    if printf 'x\n' | fzf --color="$FZF_COLOR" --bind='start:bg-transform-header(echo test)' --filter=x >/dev/null 2>&1; then
         refresh_opt=(--bind="start:bg-transform-header($refresh_cmd)")
     fi
     while :; do
@@ -290,7 +296,7 @@ main_menu() {
             "$SEP_SVC" \
             'Запуск, остановка, автозапуск' \
             'Выход' \
-            | fzf --ansi --layout=reverse --height=100% --border=rounded \
+            | fzf --color="$FZF_COLOR" --ansi --layout=reverse --height=100% --border=rounded \
                   --prompt='  ' \
                   --pointer='▸' \
                   --header="$(full_header)" \
