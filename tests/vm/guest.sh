@@ -342,15 +342,92 @@ assert_uninstalled() {
     fi
 }
 
+nfqws_v1_pids() {
+    local proc exe comm
+    for proc in /proc/[0-9]*; do
+        exe=$(readlink "$proc/exe" 2>/dev/null || true)
+        comm=$(cat "$proc/comm" 2>/dev/null || true)
+        [[ "$exe" == /opt/zapret/nfq/nfqws || "$exe" == '/opt/zapret/nfq/nfqws (deleted)' || "$comm" == nfqws ]] || continue
+        printf '%s\n' "${proc##*/}"
+    done
+}
+
+# Миграция реальной установки 1.4.1 (код из тега v1.4.1, движок zapret v1) на
+# zapret2: первый self-update ставит код 2.0.0 поверх v1 (pending-режим),
+# второй self-update завершает миграцию.
+run_migration() {
+    local legacy="$RUN_DIR/legacy" user_list strategy lists_hash out rc backup
+    [[ -f "$RUN_DIR/legacy.tar.gz" ]] || fail 'legacy 1.4.1 source archive is missing'
+    rm -rf "$legacy"; mkdir -p "$legacy"
+    tar -xzf "$RUN_DIR/legacy.tar.gz" -C "$legacy"
+    export ZF_VM_UPSTREAM_MANIFEST="$SOURCE_DIR/tests/vm/migration-upstream.tsv"
+
+    (cd "$legacy" && run_command bash ./install.sh --non-interactive)
+    assert_eq 'zapret-sonar 1.4.1' "$(run_command sonar --version)" 'unexpected legacy version after install'
+    [[ -x /opt/zapret/nfq/nfqws ]] || fail 'legacy nfqws is not installed'
+    [[ ! -e /opt/zapret/nfq2/nfqws2 ]] || fail 'zapret2 is present before migration'
+    assert_eq 1.10.2 "$(cat /opt/zapret/.flowseal-version)" 'unexpected legacy Flowseal version'
+    run_command sonar use general.bat
+    run_command sonar enable
+    run_command sonar start
+    assert_eq active "$(systemctl is-active zapret)" 'legacy service is not active'
+    [[ -n "$(nfqws_v1_pids)" ]] || fail 'legacy nfqws is not running'
+
+    user_list=$(find /opt/zapret/flowseal-current/lists -type f -name '*-user.txt' -print -quit)
+    [[ -n "$user_list" ]] || fail 'legacy user list is missing'
+    printf 'vm-migration.example\n' >> "$user_list"
+    strategy=$(sed -n 's/^# zapret-sonar-strategy: //p' /opt/zapret/config | head -1)
+    lists_hash=$(user_lists_hash)
+
+    # 1) self-update из 1.4.1 переключает только код обёртки (pending).
+    run_command sonar self-update --version 2.0.0
+    assert_eq 'zapret-sonar 2.0.0' "$(run_command sonar --version)" 'self-update did not switch the wrapper to 2.0.0'
+    [[ -x /opt/zapret/nfq/nfqws && ! -e /opt/zapret/nfq2/nfqws2 ]] \
+        || fail 'self-update changed the engine before migration'
+    set +e
+    out=$(run_command sonar use general.bat 2>&1); rc=$?
+    set -e
+    (( rc != 0 )) || fail 'pending migration did not block incompatible commands'
+    [[ "$out" == *'завершите миграцию'* ]] || fail 'pending migration hint is missing'
+
+    # 2) повторный self-update завершает миграцию.
+    run_command sonar self-update
+    assert_eq 2.0.0 "$(cat /opt/zapret/.flowseal-version)" 'Flowseal was not switched to 2.0.0'
+    [[ -x /opt/zapret/nfq2/nfqws2 && ! -e /opt/zapret/nfq ]] || fail 'zapret v1 engine is still present'
+    [[ -z "$(nfqws_v1_pids)" ]] || fail 'legacy nfqws process remains after migration'
+    [[ -f /etc/systemd/system/zapret.service ]] || fail 'systemd unit is missing after migration'
+    [[ -f /opt/zapret/init.d/sysv/custom.d/50-sonar-udp-conntrack ]] \
+        || fail 'UDP conntrack hook is missing after migration'
+    assert_state_preserved "$strategy" "$lists_hash" active enabled
+    assert_validate
+    assert_running
+
+    backup=$(find /var/backups/zapret-sonar -name 'pre-v2-*.tar.gz' -print -quit 2>/dev/null || true)
+    [[ -n "$backup" ]] || fail 'migration backup is missing'
+    assert_eq 600 "$(stat -c %a "$backup")" 'migration backup has an unexpected mode'
+    tar -tzf "$backup" > "$RUN_DIR/backup-list.txt" || fail 'migration backup is unreadable'
+    grep -qF './nfq/nfqws' "$RUN_DIR/backup-list.txt" || fail 'migration backup lacks the v1 engine'
+
+    printf 'y\n' | run_command sonar uninstall
+    assert_uninstalled
+    printf 'PASS: guest migration %s\n' "$PROFILE"
+}
+
 main() {
     (( EUID == 0 )) || fail 'guest runner requires root'
     [[ -d "${ZF_VM_INPUT_DIR:?}" ]] || fail 'verified VM input directory is missing'
-    [[ "${1:-}" == lifecycle ]] || fail 'guest phase must be lifecycle'
+    local phase="${1:-}"
+    [[ "$phase" == lifecycle || "$phase" == migration ]] || fail 'guest phase must be lifecycle or migration'
     if [[ "$PROFILE" == fedora-nft ]]; then
         command -v getenforce >/dev/null || fail 'Fedora SELinux status command is unavailable'
         assert_eq Enforcing "$(getenforce)" 'Fedora SELinux must remain enforcing'
     fi
     prepare_curl_fixture
+    if [[ "$phase" == migration ]]; then
+        [[ "$PROFILE" == ubuntu-iptables-legacy ]] && fail 'migration phase supports nftables profiles only'
+        run_migration
+        return 0
+    fi
     [[ "$PROFILE" == ubuntu-iptables-legacy ]] && prepare_iptables_legacy
 
     install_project
