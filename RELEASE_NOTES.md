@@ -1,12 +1,12 @@
 ## Изменения
 
-- Движок переведён на zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9) и стратегии Flowseal 2.x (`winws2.exe` + Lua-профили). Поддержка zapret v1 удалена; dual-backend не предусмотрен.
-- `lib/translate.sh` понимает диалект Flowseal 2.x: `winws2.exe`, пустые строки внутри `^`-продолжений, подстановки `%LUA%`, `%YoutubeWSProfile%`, `%YoutubeWSOptions%`, `%GameFilter*%`, извлечение портов `--wf-tcp-out/--wf-udp-out`, удаление WinDivert-флагов (`--wf-*`), отказ при неизвестной подстановке `%…%`. Все 24 стратегии Flowseal 2.0.0 проходят `nfqws2 --dry-run`.
-- Набор Flowseal теперь включает `lua/` (`blobs.lua`, `zapret-lib.lua`, `zapret-antidpi.lua`, …); без `lua/` набор отклоняется.
-- Генерируемый конфиг использует ключи zapret2 (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), явно задаёт `QNUM` и `ZAPRET_NFT_TABLE=zapret`, а `NFQWS2_OPT` начинается с `--chdir=<flowseal-current>`, чтобы `blobs.lua` находил `.bin` из набора Flowseal.
-- `sonar upgrade` и проверка обновлений переведены на `bol-van/zapret2`; апгрейд движка ставит полное дерево (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) с бэкапом и откатом.
-- `sonar doctor`, ownership/uninstall и `status` учитывают `nfqws2`, `init.d/sysv/zapret2` и nft-объекты zapret2; предпросмотр стратегии показывает Lua-методы, blob-и и профили.
-- Миграция zapret-sonar 1.x (zapret v1) на zapret2 без переустановки: `sonar self-update` на 1.4.1 переключает только код, а повторный `sonar self-update` или `sudo sonar migrate` распознаёт движок zapret v1 и выполняет миграцию. Создаётся бэкап `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, ставятся zapret2 и Flowseal 2.x, переносятся пользовательские списки и режимы, конфиг пересобирается для прежней стратегии, сервис перезапускается; при сбое или если прежняя стратегия недоступна при активном сервисе выполняется откат. До завершения миграции несовместимые команды заблокированы с подсказкой.
+- Движок переведён на zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9), стратегии на Flowseal 2.x (`winws2.exe` и Lua-профили). Поддержка zapret v1 удалена.
+- Sonar читает Lua-профили Flowseal 2.x: подстановки `%LUA%`, `%YoutubeWS*%`, `%GameFilter*%`, порты `--wf-tcp-out`/`--wf-udp-out`, пути к спискам и фейкам. Все 24 стратегии Flowseal 2.0.0 прошли `nfqws2 --dry-run`.
+- В наборе Flowseal теперь обязателен каталог `lua/`.
+- Сгенерированный конфиг использует ключи zapret2 (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`) и явно задаёт `QNUM=200` и `ZAPRET_NFT_TABLE=zapret`. `NFQWS2_OPT` начинается с `--chdir=<flowseal-current>`, чтобы `blobs.lua` находил `.bin` из набора Flowseal.
+- `sonar upgrade` и проверка обновлений работают с `bol-van/zapret2`. Обновление движка ставит полное дерево (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) с бэкапом и откатом.
+- `sonar doctor`, удаление и `status` учитывают `nfqws2`, `init.d/sysv/zapret2` и nft-объекты zapret2. Просмотр стратегии показывает Lua-методы, blob-ы и профили.
+- Миграция zapret-sonar 1.x на zapret2 без переустановки. На 1.4.1 выполните `sonar self-update --version 2.0.0`, затем `sudo sonar migrate` (или ещё раз `sonar self-update`). Миграция скачивает проверенные zapret2 v1.0.9 и Flowseal 2.0.0, сохраняет дерево `/opt/zapret` и systemd-юнит в `/var/backups/zapret-sonar/pre-v2-*`, переносит пользовательские списки и режимы, пересобирает конфиг для прежней стратегии и перезапускает сервис. При сбое установка и юнит восстанавливаются из бэкапа. Если сервис работал, а прежняя стратегия недоступна, миграция откатывается. До её завершения несовместимые команды заблокированы с подсказкой.
 - `install.sh` ставит zapret2 v1.0.9 и Flowseal 2.0.0, удаляет v1-файлы (`nfq/`, `init.d/sysv/zapret`, старый юнит) и создаёт юнит на основе `init.d/systemd/zapret2.service`.
 - Версия 2.0.0.
 
@@ -15,23 +15,23 @@
 - Успешный `sonar check` не доказывает работу Discord Voice и воспроизведения YouTube; отдельные UDP/Voice и throughput probes не реализованы.
 - `sha256sum.txt` zapret2 покрывает только бинарники (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/` и `common/` загружаются по TLS.
 - UDP conntrack-хук реализован для nftables; ветка iptables не покрыта.
-- Полный откат после миграции выполняется из бэкапа `/var/backups/zapret-sonar/pre-v2-*.tar.gz`; старый релиз zapret-sonar остаётся в `releases/previous`.
+- Автоматический откат при сбое миграции восстанавливает дерево и systemd-юнит из `/var/backups/zapret-sonar/pre-v2-*`. После успешной миграции вернуться к v1 можно только вручную: распакуйте архив в `/opt/zapret` и верните сохранённый юнит (`pre-v2-*.tar.gz.unit` или `pre-v2-*.tar.gz.unit.absent`, если юнита не было). Старый релиз zapret-sonar остаётся в `releases/previous`.
 
 ## English summary
 
-- The engine is now zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9) with Flowseal 2.x strategies (`winws2.exe` + Lua profiles). zapret v1 support is removed; no dual backend.
-- `lib/translate.sh` handles the Flowseal 2.x dialect: `winws2.exe`, blank lines inside caret continuations, `%LUA%`/`%YoutubeWS*`/`%GameFilter*` substitutions, `--wf-tcp-out/--wf-udp-out` port extraction, removal of WinDivert flags (`--wf-*`), fail-closed on unknown `%...%`. All 24 Flowseal 2.0.0 strategies pass `nfqws2 --dry-run`.
-- The Flowseal set now includes `lua/` (`blobs.lua`, `zapret-lib.lua`, `zapret-antidpi.lua`, ...); a set without `lua/` is rejected.
-- The generated config uses zapret2 keys (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), sets `QNUM` and `ZAPRET_NFT_TABLE=zapret` explicitly, and starts `NFQWS2_OPT` with `--chdir=<flowseal-current>` so `blobs.lua` finds the Flowseal `.bin` payloads.
-- `sonar upgrade` and update checks use `bol-van/zapret2`; the engine upgrade installs the full tree (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) with backup and rollback.
-- `doctor`, ownership/uninstall and `status` understand `nfqws2`, `init.d/sysv/zapret2`, and zapret2 nft objects; the strategy preview shows Lua methods, blobs, and profiles.
-- Migration from zapret-sonar 1.x (zapret v1) to zapret2 without reinstalling: `sonar self-update` on 1.4.1 switches the wrapper code only; a second `sonar self-update` or `sudo sonar migrate` detects the zapret v1 engine and performs the migration. It saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service; failures or a missing previous strategy with an active service roll back. Until migration completes, incompatible commands are blocked with a hint.
+- The engine is zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9), with Flowseal 2.x strategies (`winws2.exe` and Lua profiles). zapret v1 support is removed.
+- Sonar reads Flowseal 2.x Lua profiles: `%LUA%`, `%YoutubeWS*%`, `%GameFilter*%` substitutions, `--wf-tcp-out`/`--wf-udp-out` ports, and paths to lists and payloads. All 24 Flowseal 2.0.0 strategies passed `nfqws2 --dry-run`.
+- The Flowseal set now requires the `lua/` directory.
+- The generated config uses zapret2 keys (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`) and sets `QNUM=200` and `ZAPRET_NFT_TABLE=zapret`. `NFQWS2_OPT` starts with `--chdir=<flowseal-current>` so `blobs.lua` finds the `.bin` payloads.
+- `sonar upgrade` and update checks use `bol-van/zapret2`. The engine upgrade installs the full tree (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) with backup and rollback.
+- `sonar doctor`, uninstall and `status` understand `nfqws2`, `init.d/sysv/zapret2`, and zapret2 nft objects. The strategy preview shows Lua methods, blobs, and profiles.
+- Migration from zapret-sonar 1.x to zapret2 without reinstalling. On 1.4.1 run `sonar self-update --version 2.0.0`, then `sudo sonar migrate` (or `sonar self-update` again). It downloads the verified zapret2 v1.0.9 and Flowseal 2.0.0, saves `/opt/zapret` and the systemd unit under `/var/backups/zapret-sonar/pre-v2-*`, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service. On failure the installation and unit are restored from the backup. With a running service and no usable previous strategy the migration rolls back. Until it completes, incompatible commands are blocked with a hint.
 - `install.sh` installs zapret2 v1.0.9 and Flowseal 2.0.0, removes v1 files (`nfq/`, `init.d/sysv/zapret`, the old unit) and creates the unit from `init.d/systemd/zapret2.service`.
 - Version 2.0.0.
 
 ## Limitations
 
 - A passing `sonar check` does not prove Discord Voice or YouTube playback; dedicated UDP/Voice and throughput probes are not implemented.
-- zapret2's `sha256sum.txt` covers binaries only (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/` and `common/` are fetched over TLS.
+- zapret2's `sha256sum.txt` covers binaries only (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/`, and `common/` are fetched over TLS.
 - The UDP conntrack hook is implemented for nftables; the iptables branch is not covered.
-- A full rollback after migration is restored from `/var/backups/zapret-sonar/pre-v2-*.tar.gz`; the previous zapret-sonar release stays in `releases/previous`.
+- The automatic rollback on migration failure restores the tree and the systemd unit from `/var/backups/zapret-sonar/pre-v2-*`. After a successful migration, returning to v1 is manual: unpack the archive into `/opt/zapret` and restore the saved unit (`pre-v2-*.tar.gz.unit`, or `pre-v2-*.tar.gz.unit.absent` when there was no unit). The previous zapret-sonar release stays in `releases/previous`.
