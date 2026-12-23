@@ -74,7 +74,7 @@ rebuild_existing_config
 grep -Fq "$ZAPRET_BASE/flowseal-current/lists" "$ZAPRET_BASE/config"
 finalize_flowseal_install
 [[ ! -e "$ZAPRET_BASE/flowseal-lists" ]]
-[[ "$(cat "$ZAPRET_BASE/.flowseal-version")" == 1.10.2 ]]
+[[ "$(cat "$ZAPRET_BASE/.flowseal-version")" == 1.10.4 ]]
 [[ "$(cat "$ZAPRET_BASE/flowseal-current/lists/list-general-user.txt")" == user.example ]]
 
 printf 'PASS: legacy directories are removed only after config rebuild\n'

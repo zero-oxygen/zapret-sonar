@@ -34,7 +34,7 @@ tar -czf "$TEST_DIR/flowseal.tar.gz" -C "$TEST_DIR" source
 source "$PROJECT_DIR/zapret-sonar"
 need_root() { return 0; }
 _zf_lock() { :; }
-_zf_github_latest_tag() { printf '2.0.0\n'; }
+_zf_github_latest_tag() { printf '1.5.0\n'; }
 curl() {
     local out=""
     while (( $# )); do

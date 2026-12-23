@@ -154,10 +154,17 @@ cmd_validate() {
         done
         printf ']}\n'
     else
+        local detail
         for record in "${ZF_VALIDATE_RECORDS[@]}"; do
             IFS=$'\t' read -r strategy status stage reason reference <<< "$record"
             if [[ "$status" == pass ]]; then printf 'PASS  %s\n' "$strategy"
-            else printf 'FAIL  %s  %s%s\n' "$strategy" "$reason" "${reference:+: $reference}"; fi
+            else
+                detail=""
+                if [[ "$reason" == translate_failed ]]; then
+                    detail=$(zf_translate "$ZF_STRATEGIES_DIR/$strategy" "$ZF_BIN_DIR" "$ZF_LISTS_DIR" off 2>&1 >/dev/null | head -1)
+                fi
+                printf 'FAIL  %s  %s%s%s\n' "$strategy" "$reason" "${reference:+: $reference}" "${detail:+ — $detail}"
+            fi
         done
         printf '\nИтог: %d пройдено, %d ошибок, всего %d\n' "$ZF_VALIDATE_PASSED" "$ZF_VALIDATE_FAILED" "$ZF_VALIDATE_TOTAL"
     fi
@@ -456,7 +463,11 @@ _zf_update_status() {
 
     local out=""
     if _zf_version_is_newer "$fs_remote" "$fs_local"; then
-        out="стратегии $fs_remote (у вас $fs_local)"
+        if zf_flowseal_version_supported "$fs_remote"; then
+            out="стратегии $fs_remote (у вас $fs_local)"
+        else
+            out="стратегии $fs_remote несовместимы (нужен zapret2; у вас $fs_local)"
+        fi
     fi
     if [[ -n "$zap_remote" && -n "$zap_local" ]]; then
         if [[ "$(printf '%s\n%s\n' "$zap_remote" "$zap_local" | sort -V | tail -1)" != "$zap_local" ]]; then
@@ -485,11 +496,22 @@ _zf_update_status_wait() {
 }
 
 _zf_update_notify() {
-    local status; status=$(_zf_update_status 2>/dev/null)
+    local status hint=""
+    status=$(_zf_update_status 2>/dev/null)
     case "$status" in
         актуально|проверка…|"проверка недоступна") return 0 ;;
-        *) printf '\n⚠ Доступно обновление: %s\n  sudo sonar update — стратегии\n  sudo sonar upgrade — движок\n  sonar self-update — zapret-sonar\n' "$status" ;;
     esac
+    case "$status" in
+        *стратегии*)
+            [[ "$status" == *несовместимы* ]] || hint+="  sudo sonar update — стратегии"$'\n' ;;
+    esac
+    [[ "$status" == *движок* ]] && hint+="  sudo sonar upgrade — движок"$'\n'
+    case "$status" in
+        *zapret-sonar*) hint+="  sonar self-update — zapret-sonar"$'\n' ;;
+    esac
+    local header="⚠ Доступно обновление"
+    [[ "$status" == *несовместимы* ]] && header="⚠ Обновление недоступно"
+    printf '\n%s: %s\n%s' "$header" "$status" "$hint"
 }
 
 cmd_list() {
@@ -1259,6 +1281,9 @@ cmd_update() {
             printf 'уже актуально\n'
             return 0
         fi
+        if [[ "$latest" =~ ^[0-9]+([.][0-9]+)*$ ]] && ! zf_flowseal_version_supported "$latest"; then
+            die "Flowseal $latest несовместим с zapret-sonar $ZF_VERSION (поддерживается Flowseal $ZF_FLOWSEAL_SUPPORTED_MAJOR.x, новый ряд требует zapret2); обновление отменено, текущий набор не тронут"
+        fi
     fi
 
     local tmp_dir url
@@ -1289,6 +1314,12 @@ cmd_update() {
     [[ -n "$src_dir" ]] || die "в архиве не найдено стратегий general*.bat"
     [[ -d "$src_dir/bin" && -d "$src_dir/lists" ]] || die "в архиве Flowseal нет bin/ или lists/"
 
+    local src_major
+    src_major=$(zf_flowseal_tree_major "$src_dir" || true)
+    if [[ -n "$src_major" && "$src_major" != "$ZF_FLOWSEAL_SUPPORTED_MAJOR" ]]; then
+        die "набор Flowseal поколения $src_major (winws2/Lua) несовместим с zapret-sonar $ZF_VERSION (поддерживается поколение $ZF_FLOWSEAL_SUPPORTED_MAJOR, нужен zapret2); обновление отменено"
+    fi
+
     printf 'Подготовка нового набора Flowseal в staging...\n'
     local old_lists="$ZF_LISTS_DIR"
     local stage="$ZF_ZAPRET_BASE/.flowseal-stage.$$"
@@ -1297,8 +1328,20 @@ cmd_update() {
     rm -rf "$stage"
     zf_prepare_flowseal_tree "$src_dir" "$stage" "$old_lists" \
         || die "не удалось подготовить новый набор Flowseal"
-    zf_validate_flowseal_tree "$stage" \
-        || die "новый набор Flowseal не прошёл проверку стратегий"
+    if ! zf_validate_flowseal_tree "$stage"; then
+        local bad_strategy="" bad_detail="" candidate
+        while IFS= read -r candidate; do
+            [[ -n "$candidate" ]] || continue
+            if ! _zf_validate_strategy "$candidate" "$stage/strategies" "$stage/bin" "$stage/lists"; then
+                bad_strategy="$candidate"
+                break
+            fi
+        done < <(find "$stage/strategies" -maxdepth 1 -name '*.bat' -not -name 'service*' -printf '%f\n' 2>/dev/null | sort -V)
+        if [[ -n "$bad_strategy" ]]; then
+            bad_detail=$(zf_translate "$stage/strategies/$bad_strategy" "$stage/bin" "$stage/lists" off 2>&1 >/dev/null | head -1)
+        fi
+        die "новый набор Flowseal не прошёл проверку стратегий${bad_strategy:+ ($bad_strategy)}${bad_detail:+: $bad_detail}"
+    fi
     local current="$ZF_ZAPRET_BASE/flowseal-current" old_target=""
     [[ -L "$current" ]] && old_target=$(readlink "$current")
     if [[ -n "$old_target" && -n "$old_version" && ! -f "$ZF_ZAPRET_BASE/$old_target/.flowseal-release" ]]; then
