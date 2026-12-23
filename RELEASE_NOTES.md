@@ -6,7 +6,7 @@
 - Генерируемый конфиг использует ключи zapret2 (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), явно задаёт `QNUM` и `ZAPRET_NFT_TABLE=zapret`, а `NFQWS2_OPT` начинается с `--chdir=<flowseal-current>`, чтобы `blobs.lua` находил `.bin` из набора Flowseal.
 - `sonar upgrade` и проверка обновлений переведены на `bol-van/zapret2`; апгрейд движка ставит полное дерево (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) с бэкапом и откатом.
 - `sonar doctor`, ownership/uninstall и `status` учитывают `nfqws2`, `init.d/sysv/zapret2` и nft-объекты zapret2; предпросмотр стратегии показывает Lua-методы, blob-и и профили.
-- Миграция zapret-sonar 1.x (zapret v1) на zapret2 без переустановки: `sonar self-update` на 1.4.1 переключает только код, а повторный `sonar self-update` или `sudo sonar migrate` распознаёт движок zapret v1 и выполняет миграцию. Создаётся бэкап `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, ставятся zapret2 и Flowseal 2.x, переносятся пользовательские списки и режимы, конфиг пересобирается для прежней стратегии, сервис перезапускается; при сбое выполняется откат. До завершения миграции несовместимые команды заблокированы с подсказкой.
+- Миграция zapret-sonar 1.x (zapret v1) на zapret2 без переустановки: `sonar self-update` на 1.4.1 переключает только код, а повторный `sonar self-update` или `sudo sonar migrate` распознаёт движок zapret v1 и выполняет миграцию. Создаётся бэкап `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, ставятся zapret2 и Flowseal 2.x, переносятся пользовательские списки и режимы, конфиг пересобирается для прежней стратегии, сервис перезапускается; при сбое или если прежняя стратегия недоступна при активном сервисе выполняется откат. До завершения миграции несовместимые команды заблокированы с подсказкой.
 - `install.sh` ставит zapret2 v1.0.9 и Flowseal 2.0.0, удаляет v1-файлы (`nfq/`, `init.d/sysv/zapret`, старый юнит) и создаёт юнит на основе `init.d/systemd/zapret2.service`.
 - Версия 2.0.0.
 
@@ -25,11 +25,11 @@
 - The generated config uses zapret2 keys (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), sets `QNUM` and `ZAPRET_NFT_TABLE=zapret` explicitly, and starts `NFQWS2_OPT` with `--chdir=<flowseal-current>` so `blobs.lua` finds the Flowseal `.bin` payloads.
 - `sonar upgrade` and update checks use `bol-van/zapret2`; the engine upgrade installs the full tree (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) with backup and rollback.
 - `doctor`, ownership/uninstall and `status` understand `nfqws2`, `init.d/sysv/zapret2`, and zapret2 nft objects; the strategy preview shows Lua methods, blobs, and profiles.
-- Migration from zapret-sonar 1.x (zapret v1) to zapret2 without reinstalling: `sonar self-update` on 1.4.1 switches the wrapper code only; a second `sonar self-update` or `sudo sonar migrate` detects the zapret v1 engine and performs the migration. It saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service; failures roll back. Until migration completes, incompatible commands are blocked with a hint.
+- Migration from zapret-sonar 1.x (zapret v1) to zapret2 without reinstalling: `sonar self-update` on 1.4.1 switches the wrapper code only; a second `sonar self-update` or `sudo sonar migrate` detects the zapret v1 engine and performs the migration. It saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service; failures or a missing previous strategy with an active service roll back. Until migration completes, incompatible commands are blocked with a hint.
 - `install.sh` installs zapret2 v1.0.9 and Flowseal 2.0.0, removes v1 files (`nfq/`, `init.d/sysv/zapret`, the old unit) and creates the unit from `init.d/systemd/zapret2.service`.
 - Version 2.0.0.
 
-## Ограничения
+## Limitations
 
 - A passing `sonar check` does not prove Discord Voice or YouTube playback; dedicated UDP/Voice and throughput probes are not implemented.
 - zapret2's `sha256sum.txt` covers binaries only (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/` and `common/` are fetched over TLS.

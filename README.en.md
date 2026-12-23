@@ -46,6 +46,16 @@ sudo sonar enable
 
 The documented installation path intentionally uses a checkout instead of `curl | bash`, so you can inspect the exact installer before running it as root. You can also use a source archive from the required GitHub tag.
 
+## Migration from 1.x (zapret v1)
+
+An existing zapret-sonar 1.x installation is moved to zapret2 and Flowseal 2.x without a manual reinstall:
+
+1. `sonar self-update` on 1.4.1 updates only the wrapper code to 2.0.0 (the engine stays zapret v1).
+2. A second `sonar self-update` (or `sudo sonar migrate`) detects the zapret v1 engine and performs the migration: it saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service. On failure the previous installation is restored from the backup.
+3. If the previous strategy is missing from Flowseal 2.x: with an active service the migration is cancelled and the previous installation is restored; with a stopped service the migrated installation is left without a config — choose a strategy again (`sudo sonar try --keep`).
+
+Before migrating, it is useful to save the current state (`sonar export-diagnostic`, a copy of `config`, `*-user.txt`).
+
 ## What it is and is not
 
 - A GNU/Linux tool built around `systemd`, `nfqws2`, and nftables.

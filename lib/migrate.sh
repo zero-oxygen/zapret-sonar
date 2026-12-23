@@ -230,14 +230,18 @@ zf_do_migrate() {
         fi
     fi
     if (( placed == 0 )); then
-        # Стратегии нет в новом наборе или конфиг не собрался — оставляем
-        # установку без активного конфига, выбор стратегии за пользователем.
-        rm -f "$base/config"
         printf 'ВНИМАНИЕ: стратегия %s не применена в Flowseal %s.\n' "${old_strategy:-<не было>}" "$fver" >&2
+        # Активный сервис без стратегии — это потеря рабочего состояния:
+        # возвращаем прежнюю установку, а не оставляем хост без обхода.
+        if (( old_active )); then
+            _zf_migrate_fail "прежняя стратегия ${old_strategy:-<не было>} отсутствует в Flowseal $fver или не собралась"
+        fi
+        # Сервис и до миграции был остановлен: можно оставить без конфига.
+        rm -f "$base/config"
         printf 'Выберите стратегию заново: sudo sonar try --keep   (или sudo sonar use <имя>)\n' >&2
     fi
 
-    if (( old_active && placed )); then
+    if (( old_active )); then
         printf 'Перезапуск сервиса %s...\n' "$ZF_SERVICE"
         if ! systemctl restart "$ZF_SERVICE" >/dev/null 2>&1; then
             _zf_migrate_fail "сервис $ZF_SERVICE не запустился с zapret2"
@@ -246,12 +250,6 @@ zf_do_migrate() {
         if [[ "$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)" != active ]]; then
             _zf_migrate_fail "сервис $ZF_SERVICE не активен после запуска с zapret2"
         fi
-    elif (( ! old_active )); then
-        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 || true
-    else
-        # Был активен, но конфиг не собран: останавливаем, чтобы старый
-        # конфиг не остался без присмотра.
-        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 || true
     fi
 
     trap - INT TERM HUP
