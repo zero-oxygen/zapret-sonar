@@ -44,7 +44,7 @@ zf_do_migrate() {
     trap "rm -rf '$tmp_dir'" EXIT
 
     local base="$ZF_ZAPRET_BASE"
-    local old_strategy="" gf="off" ipset="none" old_active=0
+    local old_strategy="" gf="off" ipset="none" old_active=0 mutated=0
     old_strategy=$(zf_state strategy || true)
     gf=$(zf_state gamefilter || true); gf="${gf:-off}"
     ipset=$(zf_state ipset || true); ipset="${ipset:-none}"
@@ -66,6 +66,18 @@ zf_do_migrate() {
         --exclude='./zapret-sonar' --exclude='./.bak' --exclude='./tmp' . \
         || die "миграция: не удалось сохранить бэкап в $backup"
     chmod 600 "$backup" || die "миграция: не удалось выставить права на $backup"
+    # Точный установленный юнит тоже часть отката: шаблон из старого дерева
+    # не обязан совпадать с тем, что реально лежит в systemd.
+    local unit_path="$systemd_dir/$ZF_SERVICE.service"
+    local unit_backup="$backup.unit"
+    local unit_absent="$backup.unit.absent"
+    if [[ -e "$unit_path" || -L "$unit_path" ]]; then
+        cp -a "$unit_path" "$unit_backup" || die "миграция: не удалось сохранить systemd-юнит"
+        chmod 600 "$unit_backup" || die "миграция: не удалось выставить права на $unit_backup"
+    else
+        : > "$unit_absent" || die "миграция: не удалось записать отметку об отсутствии юнита"
+        chmod 600 "$unit_absent" || die "миграция: не удалось выставить права на $unit_absent"
+    fi
 
     # Имя nft-таблицы прежнего firewall: нужна чистая таблица, иначе цепи
     # zapret v1 останутся рядом с цепями zapret2 (дублирующие hook-цепи).
@@ -92,10 +104,12 @@ zf_do_migrate() {
                 -exec rm -rf -- {} + ) || restore_ok=0
         tar -xzf "$backup" -C "$base" || restore_ok=0
         chown -R root:root "$base" 2>/dev/null || restore_ok=0
-        if [[ -f "$base/init.d/systemd/zapret.service" ]]; then
-            sed "s|/opt/zapret|$base|g" "$base/init.d/systemd/zapret.service" \
-                > "$systemd_dir/$ZF_SERVICE.service" || restore_ok=0
-            chmod 644 "$systemd_dir/$ZF_SERVICE.service" || restore_ok=0
+        if [[ -f "$unit_backup" ]]; then
+            install -Dm644 "$unit_backup" "$unit_path" || restore_ok=0
+        elif [[ -f "$unit_absent" ]]; then
+            rm -f "$unit_path" || restore_ok=0
+        else
+            restore_ok=0
         fi
         systemctl daemon-reload >/dev/null 2>&1 || restore_ok=0
         if (( old_active )); then
@@ -106,6 +120,9 @@ zf_do_migrate() {
     _zf_migrate_fail() {
         local reason="$1"
         printf 'ошибка миграции: %s\n' "$reason" >&2
+        if (( mutated == 0 )); then
+            die "миграция отменена: установка не изменялась"
+        fi
         if _zf_migrate_restore; then
             die "миграция отменена; прежняя установка восстановлена из $backup"
         fi
@@ -113,26 +130,18 @@ zf_do_migrate() {
     }
     _zf_migrate_interrupted() {
         trap - INT TERM HUP
-        _zf_migrate_restore >/dev/null 2>&1 || true
+        if (( mutated != 0 )); then
+            _zf_migrate_restore >/dev/null 2>&1 || true
+        fi
         case "${1:-}" in INT) exit 130 ;; TERM) exit 143 ;; HUP) exit 129 ;; esac
     }
     trap '_zf_migrate_interrupted INT' INT
     trap '_zf_migrate_interrupted TERM' TERM
     trap '_zf_migrate_interrupted HUP' HUP
 
-    # Старый сервис останавливаем его же init-скриптом (юнит/файлы ещё v1),
-    # затем убираем прежнюю nft-таблицу, чтобы zapret2 построил её заново.
-    if (( old_active )); then
-        printf 'Остановка сервиса %s (прежний движок)...\n' "$ZF_SERVICE"
-        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 \
-            || _zf_migrate_fail "не удалось остановить сервис $ZF_SERVICE"
-    fi
-    _zf_migrate_clean_nft
-
-    # --- Скачивание zapret2 ---
-    local zver
-    zver=$(_zf_github_latest_tag "bol-van/zapret2" | tr -d '[:space:]')
-    [[ "$zver" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || _zf_migrate_fail "не удалось определить версию zapret2"
+    # --- Скачивание zapret2 (проверенная версия) ---
+    local zver="${ZF_MIGRATE_ZAPRET2_VERSION:-v1.0.9}"
+    [[ "$zver" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || _zf_migrate_fail "некорректная версия zapret2: $zver"
     printf 'Скачивание zapret2 %s (%s)...\n' "$zver" "$arch"
     curl -fsSL --retry 2 -o "$tmp_dir/zapret2.tar.gz" \
         "https://github.com/bol-van/zapret2/releases/download/$zver/zapret2-$zver.tar.gz" \
@@ -154,9 +163,8 @@ zf_do_migrate() {
     ( cd "$tmp_dir" && sha256sum -c --ignore-missing --quiet zapret2-sums.txt 2>/dev/null ) \
         || _zf_migrate_fail "sha256 бинарников zapret2 не совпал"
 
-    # --- Скачивание Flowseal 2.x ---
-    local fver
-    fver=$(_zf_github_latest_tag "Flowseal/zapret-discord-youtube" | tr -d '[:space:]')
+    # --- Скачивание Flowseal 2.x (проверенная версия) ---
+    local fver="${ZF_MIGRATE_FLOWSEAL_VERSION:-2.0.0}"
     fver="${fver#v}"
     zf_flowseal_version_supported "$fver" \
         || _zf_migrate_fail "Flowseal $fver несовместим с zapret-sonar $ZF_VERSION (нужен ряд $ZF_FLOWSEAL_SUPPORTED_MAJOR.x)"
@@ -172,6 +180,16 @@ zf_do_migrate() {
     [[ -n "$src_dir" ]] || _zf_migrate_fail "в архиве Flowseal не найдено стратегий general*.bat"
     [[ -d "$src_dir/bin" && -d "$src_dir/lists" && -d "$src_dir/lua" ]] \
         || _zf_migrate_fail "в архиве Flowseal нет bin/, lists/ или lua/"
+
+    # Всё скачано и проверено; только теперь останавливаем прежний сервис
+    # и убираем его nft-таблицу, чтобы zapret2 построил её заново.
+    mutated=1
+    if (( old_active )); then
+        printf 'Остановка сервиса %s (прежний движок)...\n' "$ZF_SERVICE"
+        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 \
+            || _zf_migrate_fail "не удалось остановить сервис $ZF_SERVICE"
+    fi
+    _zf_migrate_clean_nft
 
     # --- Установка движка zapret2 поверх v1 ---
     printf 'Установка движка zapret2 %s в %s...\n' "$zver" "$base"

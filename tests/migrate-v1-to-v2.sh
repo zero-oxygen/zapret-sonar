@@ -14,6 +14,8 @@ export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
 export ZF_BACKUP_DIR="$TEST_DIR/backups"
 export ZF_SYSTEMD_DIR="$TEST_DIR/systemd"
 export ZF_SERVICE=zapret-migrate-test
+export ZF_MIGRATE_ZAPRET2_VERSION=v9.9.9
+export ZF_MIGRATE_FLOWSEAL_VERSION=2.9.9
 mkdir -p "$ZF_RUNTIME_DIR" "$ZF_SYSTEMD_DIR"
 
 # --- Архивы upstream (заглушки) ----------------------------------------------
@@ -68,6 +70,8 @@ make_legacy_base() {
         > "$base/config"
     printf 'FWTYPE=nftables\nQNUM=200\nTABLE=zapret\n' > "$base/.zapret-sonar-firewall"
     printf 'keep\n' > "$base/zapret-sonar/marker"
+    printf '[Service]\nExecStart=/opt/zapret/init.d/sysv/zapret start\n# legacy-unit-sentinel\n' \
+        > "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
 }
 
 make_legacy_base "$ZF_ZAPRET_BASE"
@@ -95,6 +99,7 @@ curl() {
             *) shift ;;
         esac
     done
+    [[ "${CURL_FAIL:-0}" == 1 ]] && return 22
     case "$url" in
         *zapret2-v9.9.9.tar.gz) cp "$TEST_DIR/zapret2.tar.gz" "$out" ;;
         *sha256sum.txt) cp "$TEST_DIR/zapret2-sums.txt" "$out" ;;
@@ -139,6 +144,9 @@ grep -q 'restart' "$SYSTEMCTL_LOG"
 backup=$(find "$ZF_BACKUP_DIR" -name 'pre-v2-*.tar.gz' | head -1)
 [[ -n "$backup" ]]
 [[ "$(stat -c %a "$backup")" == 600 ]]
+[[ -f "$backup.unit" && "$(stat -c %a "$backup.unit")" == 600 ]]
+grep -q 'legacy-unit-sentinel' "$backup.unit"
+[[ ! -e "$backup.unit.absent" ]]
 tar -tzf "$backup" | grep -q './nfq/nfqws'
 [[ "$(cat "$base/zapret-sonar/marker")" == keep ]]
 grep -q 'Миграция на zapret2 завершена' "$TEST_DIR/migrate.out"
@@ -164,7 +172,9 @@ set -e
 [[ "$(cat "$base/.flowseal-version")" == 1.10.4 ]]
 [[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
 [[ -f "$base/zapret-sonar/marker" ]]
-printf 'PASS: failed service start restores the previous installation\n'
+grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+! grep -q 'zapret2' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+printf 'PASS: failed service start restores the previous installation and unit\n'
 
 # 4. Активный сервис и прежняя стратегия, которой нет в новом наборе:
 #    миграция отменяется и восстанавливает v1, а не оставляет хост без обхода.
@@ -183,4 +193,20 @@ set -e
 [[ "$(cat "$base/.flowseal-version")" == 1.10.4 ]]
 [[ "$(sha256sum "$base/config")" == "$missing_config_sha" ]]
 [[ -f "$base/zapret-sonar/marker" ]]
+grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
 printf 'PASS: missing previous strategy restores the active v1 installation\n'
+
+# 5. Сбой скачивания до остановки сервиса не трогает установку и сервис.
+make_legacy_base "$base"
+: > "$SYSTEMCTL_LOG"
+SYSTEMCTL_RESTART_RC=0
+set +e
+out=$(CURL_FAIL=1 cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'установка не изменялась'* ]]
+! grep -q '^stop' "$SYSTEMCTL_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+[[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
+grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+printf 'PASS: download failure before mutation leaves the installation untouched\n'
