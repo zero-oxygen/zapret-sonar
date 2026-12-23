@@ -355,10 +355,11 @@ nfqws_v1_pids() {
 }
 
 # Миграция реальной установки 1.4.1 (код из тега v1.4.1, движок zapret v1) на
-# zapret2: первый self-update ставит код 2.0.0 поверх v1 (pending-режим),
+# zapret2: первый self-update ставит код текущего релиза поверх v1 (pending-режим),
 # второй self-update завершает миграцию.
 run_migration() {
-    local legacy="$RUN_DIR/legacy" user_list strategy lists_hash out rc backup
+    local legacy="$RUN_DIR/legacy" user_list strategy lists_hash out rc backup relver
+    relver=$(sed -n 's/^version=//p' "$RUN_DIR/source/RELEASE")
     [[ -f "$RUN_DIR/legacy.tar.gz" ]] || fail 'legacy 1.4.1 source archive is missing'
     rm -rf "$legacy"; mkdir -p "$legacy"
     tar -xzf "$RUN_DIR/legacy.tar.gz" -C "$legacy"
@@ -382,8 +383,8 @@ run_migration() {
     lists_hash=$(user_lists_hash)
 
     # 1) self-update из 1.4.1 переключает только код обёртки (pending).
-    run_command sonar self-update --version 2.0.0
-    assert_eq 'zapret-sonar 2.0.0' "$(run_command sonar --version)" 'self-update did not switch the wrapper to 2.0.0'
+    run_command sonar self-update --version "$relver"
+    assert_eq "zapret-sonar $relver" "$(run_command sonar --version)" "self-update did not switch the wrapper to $relver"
     [[ -x /opt/zapret/nfq/nfqws && ! -e /opt/zapret/nfq2/nfqws2 ]] \
         || fail 'self-update changed the engine before migration'
     set +e

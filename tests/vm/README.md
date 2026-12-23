@@ -47,8 +47,9 @@ and exercises the user-facing upgrade path:
    tags, so the guest never talks to the network.
 2. The guest installs v1.4.1 from the tag, applies `general.bat`, enables the
    service, and adds a marker to a user list.
-3. `sonar self-update --version 2.0.0` switches only the wrapper code; the
-   pending guard must block `sonar use` and point at `sonar migrate`.
+3. `sonar self-update --version <release>` (the version in `RELEASE`) switches
+   only the wrapper code; the pending guard must block `sonar use` and point at
+   `sonar migrate`.
 4. A second `sonar self-update` performs the migration (zapret2 engine,
    Flowseal 2.0.0, preserved strategy, user lists and autostart, active service,
    SELinux contexts relabeled where SELinux is enforcing, root-owned
