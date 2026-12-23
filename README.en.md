@@ -61,6 +61,7 @@ Before migrating, it is useful to save the current state (`sonar export-diagnost
 - A GNU/Linux tool built around `systemd`, `nfqws2`, and nftables.
 - Supported scope is Linux with `systemd`; OpenRC, runit, s6, dinit, and other init systems are not supported currently.
 - Not a VPN or proxy: traffic is not routed through a third-party server.
+- Compatibility is verified with zapret2 v1.0.9 and Flowseal 2.0.0 (all 24 strategies). Strategies from other Flowseal 2.x versions may use unsupported constructs; the translator then fails with the file and element while leaving the active set untouched.
 - Not an independent strategy collection: strategies and lists come from Flowseal.
 - Results depend on the provider, blocking method, and protocol.
 - Do not install it over another zapret deployment: processes and NFQUEUE rules will conflict.
