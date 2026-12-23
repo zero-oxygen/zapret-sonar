@@ -11,9 +11,9 @@ export ZF_ZAPRET_BASE="$TEST_DIR/zapret"
 export ZF_ZAPRET_CONFIG="$ZF_ZAPRET_BASE/config"
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
-mkdir -p "$ZF_ZAPRET_BASE/nfq" "$ZF_RUNTIME_DIR"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+mkdir -p "$ZF_ZAPRET_BASE/nfq2" "$ZF_RUNTIME_DIR"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 
 # shellcheck source=../zapret-sonar
 source "$PROJECT_DIR/zapret-sonar"

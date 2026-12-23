@@ -11,10 +11,10 @@ export ZF_ZAPRET_BASE="$TEST_DIR/zapret"
 export ZF_ZAPRET_CONFIG="$ZF_ZAPRET_BASE/config"
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
-mkdir -p "$ZF_ZAPRET_BASE/nfq" "$ZF_ZAPRET_BASE/flowseal-current/strategies" \
+mkdir -p "$ZF_ZAPRET_BASE/nfq2" "$ZF_ZAPRET_BASE/flowseal-current/strategies" \
     "$ZF_ZAPRET_BASE/flowseal-current/bin" "$ZF_ZAPRET_BASE/flowseal-current/lists" "$ZF_RUNTIME_DIR"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 printf '1.10.2\n' > "$ZF_ZAPRET_BASE/.flowseal-version"
 printf '# zapret-sonar-strategy: general.bat\n# zapret-sonar-gamefilter: off\n# zapret-sonar-ipset: none\n' > "$ZF_ZAPRET_CONFIG"
 printf '203.0.113.113/32\n' > "$ZF_ZAPRET_BASE/flowseal-current/lists/ipset-all.txt"

@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
 # ============================================================================
-# lib/translate.sh — трансляция стратегий Flowseal (.bat) в конфиг zapret v1
+# lib/translate.sh — трансляция стратегий Flowseal (.bat) в конфиг zapret2
 #
-# Стратегии Flowseal написаны для winws.exe (Windows/WinDivert). nfqws на
-# Linux говорит на том же диалекте опций (проверено: все 32 опции из 22
-# стратегий присутствуют в nfqws v72.13), кроме двух отличий:
+# Стратегии Flowseal 2.x написаны для winws2.exe (Windows/WinDivert, Lua-профили
+# ядра zapret2). nfqws2 на Linux понимает тот же диалект опций, кроме отличий
+# обвязки:
 #
-#   1. --wf-tcp / --wf-udp — опции WinDivert, nfqws их не знает. На Linux
+#   1. --wf-tcp* / --wf-udp* — опции WinDivert, nfqws2 их не знает. На Linux
 #      их роль выполняет firewall, поэтому порты извлекаются отдельно
-#      в NFQWS_PORTS_TCP / NFQWS_PORTS_UDP.
-#   2. Пути в .bat закавычены ("%LISTS%list.txt"). Внутри NFQWS_OPT="..."
+#      в NFQWS2_PORTS_TCP / NFQWS2_PORTS_UDP, а сами флаги вырезаются.
+#   2. Пути в .bat закавычены ("%LISTS%list.txt"). Внутри NFQWS2_OPT="..."
 #      кавычки надо снять, иначе они попадут в имя файла как символы.
+#   3. Часть аргументов задаётся переменными из service.bat: %LUA%,
+#      %GameFilterTCP%, %GameFilterUDP%, %YoutubeWSProfile%, %YoutubeWSOptions%.
+#      Значения по умолчанию соответствуют релизу Flowseal 2.0.0 при отсутствии
+#      пользовательских настроек: game filter выключен, YouTube WS включён в
+#      режиме ws-disorder.
 # ============================================================================
 
 [[ -n "${_ZF_TRANSLATE_SH:-}" ]] && return 0
 _ZF_TRANSLATE_SH=1
 
-# Порты для %GameFilter*% когда фильтр выключен.
+# Порты для %GameFilterTCP%/%GameFilterUDP% когда фильтр выключен.
 # Порт 12 практически не встречается в реальном трафике, но сохраняет
 # группу --filter-tcp=12 синтаксически валидной. Пустая подстановка сделала
 # бы аргументы "осиротевшими" и они применились бы ко всему трафику.
 ZF_GAMEFILTER_OFF="12"
 ZF_GAMEFILTER_ON="1024-65535"
+
+# QNUM по умолчанию для nfqws2 --dry-run; совпадает с конфигом zapret-sonar.
+ZF_QNUM="${ZF_QNUM:-200}"
 
 # --- Результат трансляции (глобальные, читаются вызывающим) ------------------
 ZF_PORTS_TCP=""
@@ -32,23 +40,25 @@ ZF_OPT=""
 # zf_translate BAT_FILE BIN_DIR LISTS_DIR [GAME_FILTER]
 #
 # GAME_FILTER: off (по умолчанию) | tcp | udp | both
+# LUA_DIR — соседний с BIN_DIR каталог lua/ набора Flowseal.
 # Заполняет ZF_PORTS_TCP, ZF_PORTS_UDP, ZF_OPT. Возвращает 1 при ошибке.
 # ---------------------------------------------------------------------------
 zf_translate() {
     local bat="$1" bin_dir="$2" lists_dir="$3" game_filter="${4:-off}"
+    local lua_dir
+    lua_dir="$(dirname "$bin_dir")/lua"
 
     ZF_PORTS_TCP="" ZF_PORTS_UDP="" ZF_OPT=""
 
     [[ -f "$bat" ]] || { printf 'translate: файл не найден: %s\n' "$bat" >&2; return 1; }
 
-    # Пробелы в путях сломали бы NFQWS_OPT: zapret передаёт его в nfqws без
-    # кавычек (init.d/sysv/functions:175 — "$2" $3), поэтому путь с пробелом
-    # распался бы на несколько аргументов. Проверяем заранее.
+    # Пробелы в путях сломали бы NFQWS2_OPT: zapret передаёт его в nfqws2 без
+    # кавычек, поэтому путь с пробелом распался бы на несколько аргументов.
     local d
-    for d in "$bin_dir" "$lists_dir"; do
+    for d in "$bin_dir" "$lists_dir" "$lua_dir"; do
         case "$d" in
             *[[:space:]]*)
-                printf 'translate: путь содержит пробел, nfqws это не переживёт: %s\n' "$d" >&2
+                printf 'translate: путь содержит пробел, nfqws2 это не переживёт: %s\n' "$d" >&2
                 return 1 ;;
         esac
     done
@@ -63,11 +73,14 @@ zf_translate() {
     esac
 
     local c
-    # CRLF → LF, затем берём команду winws.exe и только её продолжения через
-    # ^. Batch-команды после запуска (exit, call, set и т.п.) в конфиг не входят.
+    # CRLF → LF, затем берём команду winws2.exe и только её продолжения через
+    # ^. В Flowseal 2.x группы аргументов разделены пустыми строками внутри
+    # продолжения: cmd их игнорирует, поэтому пустые строки пропускаем, а не
+    # считаем концом команды. Batch-команды после запуска не входят в конфиг.
     c=$(tr -d '\r' < "$bat" | awk '
-        !found && /winws\.exe/ { found=1 }
+        !found && /winws2\.exe/ { found=1 }
         found {
+            if ($0 ~ /^[[:space:]]*$/) next
             line=$0
             sub(/[[:space:]]*$/, "", line)
             carets=0
@@ -78,34 +91,45 @@ zf_translate() {
             if (carets % 2 == 0) exit
         }
     ')
-    [[ -n "$c" ]] || { printf 'translate: не найден вызов winws.exe в %s\n' "$bat" >&2; return 1; }
+    [[ -n "$c" ]] || { printf 'translate: не найден вызов winws2.exe в %s\n' "$bat" >&2; return 1; }
 
     # ^! — это экранированный "!" в cmd (delayed expansion), а не продолжение
     # строки. Снимаем ДО обработки продолжений, иначе "^" останется в
-    # аргументе и nfqws упадёт с "could not read ^!".
+    # аргументе и nfqws2 упадёт с "could not read ^!".
     c="${c//^!/!}"
 
     c=$(printf '%s\n' "$c" | tr '\n' ' ')
     c="${c//__ZF_LITERAL_CARET__/^}"
 
-    # Отрезаем всё до самого winws.exe (включая путь и закрывающую кавычку).
-    c="${c#*winws.exe\"}"
-    c="${c#*winws.exe}"
+    # Отрезаем всё до самого winws2.exe (включая путь и закрывающую кавычку).
+    c="${c#*winws2.exe\"}"
+    c="${c#*winws2.exe}"
 
-    # Подстановка переменных окружения .bat. В оригинале %BIN% и %LISTS%
-    # заканчиваются на "\", здесь добавляем "/" вместо него.
+    # Значения переменных service.bat по умолчанию (настройки пользователя
+    # в Linux-наборе не хранятся). YouTube WS: включён, режим ws-disorder.
+    local ws_opts ws_profile
+    ws_opts="--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"${lua_dir}/wssize-compensate.lua\" --lua-init=@\"${lua_dir}/wssize-retry.lua\""
+    ws_profile="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new"
+
+    # Подстановка переменных. В оригинале %BIN%, %LISTS%, %LUA% заканчиваются
+    # на "\", здесь добавляем "/" вместо него.
     c="${c//%BIN%/$bin_dir/}"
     c="${c//%LISTS%/$lists_dir/}"
+    c="${c//%LUA%/$lua_dir/}"
     c="${c//%GameFilterTCP%/$gf_tcp}"
     c="${c//%GameFilterUDP%/$gf_udp}"
     c="${c//%GameFilter%/$gf_tcp}"
+    c="${c//%YoutubeWSOptions%/$ws_opts}"
+    c="${c//%YoutubeWSProfile%/$ws_profile}"
 
-    # --wf-tcp/--wf-udp → порты для firewall (см. заголовок файла).
-    ZF_PORTS_TCP=$(printf '%s' "$c" | grep -oE -- '--wf-tcp=[0-9,-]+' | head -1)
-    ZF_PORTS_UDP=$(printf '%s' "$c" | grep -oE -- '--wf-udp=[0-9,-]+' | head -1)
-    ZF_PORTS_TCP="${ZF_PORTS_TCP#--wf-tcp=}"
-    ZF_PORTS_UDP="${ZF_PORTS_UDP#--wf-udp=}"
-    c=$(printf '%s' "$c" | sed -E 's/--wf-(tcp|udp)=[0-9,-]*//g')
+    # --wf-tcp*/--wf-udp* → порты для firewall (см. заголовок файла).
+    local wf_tcp wf_udp
+    wf_tcp=$(printf '%s' "$c" | grep -oE -- '--wf-tcp(-out)?=[0-9,-]+' | head -1)
+    wf_udp=$(printf '%s' "$c" | grep -oE -- '--wf-udp(-out)?=[0-9,-]+' | head -1)
+    ZF_PORTS_TCP="${wf_tcp#*=}"
+    ZF_PORTS_UDP="${wf_udp#*=}"
+    # Остальные --wf-* (в т.ч. WinDivert-only --wf-tcp-empty=1) вырезаем.
+    c=$(printf '%s' "$c" | sed -E 's/--wf-[a-z0-9-]+(=[^ ]*)?//g')
 
     # Чистка после подстановки плейсхолдеров: схлопнуть повторные запятые,
     # убрать висячие перед пробелом/--/концом строки, выбросить опустевшие
@@ -132,14 +156,23 @@ zf_translate() {
     fi
     [[ -n "$c" ]] || { printf 'translate: пустой результат для %s\n' "$bat" >&2; return 1; }
 
-    # Санитизация: конфиг zapret исполняется через `.` от root, поэтому
-    # результат трансляции не должен содержать shell-метасимволы. Ни одна
-    # легальная стратегия Flowseal их не использует (проверено на всех 22).
-    # Без этой проверки компрометация релиза Flowseal → root RCE.
+    # Fail-closed: ни одна подстановка не должна остаться литералом.
+    if [[ "$c" =~ %[A-Za-z0-9_]+% ]]; then
+        printf 'translate: неизвестная подстановка %s в %s\n' "${BASH_REMATCH[0]}" "$bat" >&2
+        return 1
+    fi
+
+    # Санитизация: конфиг zapret2 исполняется через `.` от root в двойных
+    # кавычках NFQWS2_OPT="...", поэтому $, `, \ и " выполнились бы при
+    # source конфига, а ; & | < > — в случае, если строка когда-либо попадёт
+    # в eval/повторный парсинг. Ни одна легальная стратегия их не использует
+    # (проверено на всех 24; EXP.bat использует скобки inline Lua).
+    # Скобки допустимы: после подстановки переменной shell их уже не парсит,
+    # а nfqws2 получает аргумент как есть.
     # *'\'* — одиночный backslash (в одинарных кавычках \\ = два литерала).
     if [[ "$c" == *'$'* || "$c" == *'`'* || "$c" == *'\'* || "$c" == *'"'* || \
           "$c" == *';'* || "$c" == *'&'* || "$c" == *'|'* || "$c" == *'<'* || \
-          "$c" == *'>'* || "$c" == *'('* || "$c" == *')'* ]]; then
+          "$c" == *'>'* ]]; then
         printf 'translate: стратегия содержит shell-метасимволы, отклонено: %s\n' "$bat" >&2
         return 1
     fi
@@ -150,35 +183,31 @@ zf_translate() {
 
 # ---------------------------------------------------------------------------
 # zf_referenced_files — файлы, на которые ссылается результат трансляции.
-# Печатает по одному пути на строку. Нужно для проверки, что все hostlist
-# и .bin на месте: nfqws падает при отсутствующем файле.
-#
-# Исключаются значения, которые НЕ являются путями:
-#   --dpi-desync-fake-tls-mod=rnd,dupsid,sni=...  — список модификаторов;
-#   --dpi-desync-fake-tls=0x00000000              — inline hex-блоб;
-#   --dpi-desync-fake-tls=!  или  !+N             — встроенный блоб nfqws
-#                                                   (nfq/nfqws.c:3024).
+# Печатает по одному пути на строку. Нужно для проверки, что все hostlist,
+# ipset и Lua-скрипты на месте: nfqws2 падает при отсутствующем файле.
+# Blob-имена (--lua-desync=fake:blob=...) разрешаются через lua/blobs.lua
+# и проверяются прогоном nfqws2 --dry-run.
 # ---------------------------------------------------------------------------
 zf_referenced_files() {
-    printf '%s' "$ZF_OPT" \
-        | grep -oE -- '--(hostlist|hostlist-exclude|ipset|ipset-exclude|dpi-desync-fake-[a-z-]+|dpi-desync-split-seqovl-pattern|dpi-desync-fakedsplit-pattern)=[^ ]+' \
-        | grep -v -- '-mod=' \
-        | sed -E 's/^[^=]+=//' \
-        | grep -vE '^(0x[0-9a-fA-F]*|!\+?[0-9]*|)$' \
-        | sort -u
+    printf '%s\n' "$ZF_OPT" | tr ' ' '\n' | awk '
+        /^--(hostlist|hostlist-exclude|ipset|ipset-exclude)=/ {
+            sub(/^--[^=]*=/, ""); print; next
+        }
+        /^--lua-init=@/ { sub(/^--lua-init=@/, ""); print; next }
+    ' | sort -u
 }
 
 # ---------------------------------------------------------------------------
-# zf_verify NFQWS_BIN — проверить результат самим nfqws (--dry-run).
-# Это авторитетная проверка: nfqws разбирает аргументы своим парсером
-# и выходит с кодом 0, ничего не запуская и не трогая сеть.
+# zf_verify NFQWS2_BIN — проверить результат самим nfqws2 (--dry-run).
+# Это авторитетная проверка: nfqws2 разбирает аргументы своим парсером,
+# загружает Lua-скрипты и списки, и выходит с кодом 0, ничего не запуская.
 # ---------------------------------------------------------------------------
 zf_verify() {
     local nfqws="$1" out rc
     [[ -x "$nfqws" ]] || { printf 'verify: нет бинарника %s\n' "$nfqws" >&2; return 1; }
     # ZF_OPT намеренно без кавычек — нужно разбиение на аргументы.
     # shellcheck disable=SC2086
-    out=$("$nfqws" --dry-run --qnum=200 $ZF_OPT 2>&1); rc=$?
+    out=$("$nfqws" --dry-run --qnum="$ZF_QNUM" $ZF_OPT 2>&1); rc=$?
     if (( rc != 0 )); then
         printf '%s\n' "$out" | tail -3 >&2
         return 1

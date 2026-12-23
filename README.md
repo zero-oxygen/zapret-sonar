@@ -10,9 +10,9 @@
   <img src=".github/social-preview.png" alt="zapret-sonar" width="640">
 </p>
 
-Linux-обёртка для GNU/Linux с `systemd` над [zapret](https://github.com/bol-van/zapret) v1 со стратегиями [Flowseal](https://github.com/Flowseal/zapret-discord-youtube). Переводит `.bat`-стратегии Flowseal в аргументы `nfqws` и управляет установкой, подбором, проверкой и обновлением.
+Linux-обёртка для GNU/Linux с `systemd` над [zapret2](https://github.com/bol-van/zapret2) со стратегиями [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x. Переводит `.bat`-стратегии Flowseal (profiles + Lua) в аргументы `nfqws2` и управляет установкой, подбором, проверкой и обновлением.
 
-> zapret v1 находится в режиме EOL: upstream выпускает только исправления ошибок. zapret2 пока не поддерживается и исследуется отдельно.
+> Версия 2.0.0 работает на zapret2 и Flowseal 2.x. Установка zapret-sonar 1.x (zapret v1, Flowseal 1.x) переводится на zapret2 командой `sudo sonar migrate` — см. [Миграция с 1.x](#миграция-с-1x-zapret-v1).
 
 ## Навигация
 
@@ -29,7 +29,7 @@ Linux-обёртка для GNU/Linux с `systemd` над [zapret](https://githu
 
 Перед запуском учтите: `sudo sonar try --keep` временно останавливает и многократно перезапускает сервис. На сервере или удалённой машине это может прервать текущие соединения.
 
-`install.sh` скачивает `zapret` и стратегии Flowseal из GitHub, проверяет бинарники, устанавливает их в `/opt/zapret` и создаёт systemd-сервис. Автозапуск не включается автоматически: сначала нужно подобрать стратегию.
+`install.sh` скачивает `zapret2` и стратегии Flowseal 2.x из GitHub, проверяет бинарники, устанавливает их в `/opt/zapret` и создаёт systemd-сервис. Автозапуск не включается автоматически: сначала нужно подобрать стратегию.
 
 ```bash
 git clone https://github.com/zero-oxygen/zapret-sonar.git
@@ -46,15 +46,25 @@ sudo sonar enable
 
 Установка намеренно показана через checkout, а не через `curl | bash`: перед запуском от root можно просмотреть точную версию установщика. В качестве альтернативы используйте source archive нужного GitHub-тега.
 
+## Миграция с 1.x (zapret v1)
+
+Установка zapret-sonar 1.x переводится на zapret2 и Flowseal 2.x без ручной переустановки:
+
+1. `sonar self-update` на 1.4.1 обновит только код обёртки до 2.0.0 (движок остаётся zapret v1).
+2. Повторный `sonar self-update` (или `sudo sonar migrate`) распознаёт движок zapret v1 и выполняет миграцию: сохраняет бэкап в `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, ставит zapret2 и Flowseal 2.x, переносит пользовательские списки и режимы, пересобирает конфиг для прежней стратегии и перезапускает сервис. При сбое установка восстанавливается из бэкапа.
+3. Если прежней стратегии нет в Flowseal 2.x, установка завершится без активного конфига — выберите стратегию заново (`sudo sonar try --keep`).
+
+Перед миграцией полезно сохранить текущее состояние (`sonar export-diagnostic`, копия `config`, `*-user.txt`).
+
 ## Что это и что это не
 
-- GNU/Linux-инструмент, ориентированный на `systemd`, `nfqws` и nftables.
+- GNU/Linux-инструмент, ориентированный на `systemd`, `nfqws2` и nftables.
 - Поддерживаемый scope — Linux с `systemd`; OpenRC, runit, s6, dinit и другие init-системы сейчас не поддерживаются.
 - Не VPN и не прокси: трафик не отправляется на сторонний сервер.
 - Не самостоятельный набор стратегий: стратегии и списки приходят из Flowseal.
 - Результат зависит от провайдера, вида блокировки и конкретного протокола.
 - Не устанавливайте поверх другого zapret: процессы и правила NFQUEUE будут конфликтовать.
-- Для осознанной миграции обычной zapret v1 используйте `sudo env MIGRATE_ZAPRET=1 ./install.sh`; без этого установщик остановится.
+- Для осознанной миграции неуправляемой установки zapret v1 (не zapret-sonar) используйте `sudo env MIGRATE_ZAPRET=1 ./install.sh`; без этого установщик остановится. Управляемая установка zapret-sonar 1.x переводится командой `sudo sonar migrate`.
 - `sonar check` проверяет HTTP/CDN-цели и, при поддержке установленным `curl`, отдельно пробует Discord через HTTP/3 без TCP fallback. Успех не доказывает работу Discord Voice, видео YouTube или именно механизма zapret.
 
 ## Если не заработало
@@ -71,9 +81,9 @@ sonar log
 Проверьте также:
 
 1. Secure DNS. DoT/DoH рекомендуется и необходим при DNS-подмене провайдером. `sonar status` видит системный DoT через `systemd-resolved`, но не браузерный DoH.
-2. IPv6. Текущий конфиг задаёт `DISABLE_IPV6=1`; доступный IPv6 может обходить `nfqws`.
-3. Туннели. Клиентский full-tunnel может направить проверки мимо локального `nfqws`. Серверный WG/AWG, чей транзит намеренно проходит через NFQUEUE, сам по себе не является ошибкой.
-4. Если ни одна стратегия не помогает, используйте `/opt/zapret/blockcheck.sh` для более глубокого подбора параметров.
+2. IPv6. Текущий конфиг задаёт `DISABLE_IPV6=1`; доступный IPv6 может обходить `nfqws2`.
+3. Туннели. Клиентский full-tunnel может направить проверки мимо локального `nfqws2`. Серверный WG/AWG, чей транзит намеренно проходит через NFQUEUE, сам по себе не является ошибкой.
+4. Если ни одна стратегия не помогает, используйте `/opt/zapret/blockcheck2.sh` для более глубокого подбора параметров.
 
 ## Требования
 
@@ -105,9 +115,9 @@ Bash completion: `source contrib/bash-completion.sh` или установите
 | Команда | Назначение |
 |---|---|
 | `sonar check [--json\|--json-v2]` | Проверить HTTP/CDN и HTTP/3/QUIC; JSON v1 сохраняет прежний HTTP/content scope, v2 добавляет категории и отдельные результаты |
-| `sonar doctor` | Проверить сервис, конфиг, nfqws и активную стратегию; `sudo sonar doctor` дополнительно проверяет firewall interception |
+| `sonar doctor` | Проверить сервис, конфиг, nfqws2 и активную стратегию; `sudo sonar doctor` дополнительно проверяет firewall interception |
 | `sonar status [--json]` | Показать состояние, режимы и версии; JSON не включает preflight |
-| `sonar validate [--json]` | Проверить все стратегии через трансляцию и `nfqws --dry-run`, ничего не применяя |
+| `sonar validate [--json]` | Проверить все стратегии через трансляцию и `nfqws2 --dry-run`, ничего не применяя |
 | `sonar export-diagnostic [--output файл]` | Безопасный JSON для issue без сырого конфига, логов, адресов и пользовательских списков |
 | `sonar log [-f] [период]` | Показать журнал systemd |
 | `sonar --debug <команда>` | Включить shell trace и подробный curl |
@@ -132,9 +142,10 @@ QUIC probe использует `curl --http3-only` и отключает proxy,
 
 | Команда | Назначение |
 |---|---|
-| `sudo sonar update [--force]` | Обновить стратегии, списки и `.bin` Flowseal |
-| `sudo sonar upgrade [--force]` | Обновить `nfqws`, `ip2net`, `mdig` с проверкой sha256 |
-| `sonar self-update [--force] [--version <версия>]` | Обновить zapret-sonar из release asset с проверкой SHA-256 и rollback |
+| `sudo sonar update [--force]` | Обновить стратегии, списки, `.bin` и `lua/` Flowseal 2.x |
+| `sudo sonar upgrade [--force]` | Обновить движок zapret2 (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) с проверкой sha256 |
+| `sonar self-update [--force] [--version <версия>]` | Обновить zapret-sonar из release asset с проверкой SHA-256 и rollback; на установке с движком zapret v1 вместо обновления завершает миграцию |
+| `sudo sonar migrate` | Перевести установку zapret-sonar 1.x (движок zapret v1) на zapret2 и Flowseal 2.x с бэкапом и откатом |
 | `sonar snapshots [--json]` | Показать текущий и резервный snapshots Flowseal |
 | `sudo sonar rollback [snapshot]` | Переключиться на предыдущий или выбранный snapshot Flowseal |
 | `sudo sonar start\|stop\|restart` | Управлять сервисом |
@@ -169,12 +180,12 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 ## Как это работает
 
 ```text
-.bat Flowseal -> translate.sh -> NFQWS_OPT -> nfqws --dry-run -> config -> systemctl restart
+.bat Flowseal 2.x (+ lua/) -> translate.sh -> NFQWS2_OPT -> nfqws2 --dry-run -> config -> systemctl restart
 ```
 
-1. `lib/translate.sh` извлекает аргументы `winws.exe`, адаптирует пути и отбрасывает Windows batch-команды.
-2. Результат проверяется на shell-метасимволы, поскольку config загружается от root.
-3. `nfqws --dry-run` проверяет аргументы и ссылки на файлы до изменения конфига.
+1. `lib/translate.sh` извлекает аргументы `winws2.exe`, подставляет `%BIN%`, `%LISTS%`, `%LUA%`, `%GameFilter*%` и `%YoutubeWS*%`, вырезает WinDivert-флаги (`--wf-*`) и отбрасывает Windows batch-команды.
+2. Результат проверяется на оставшиеся `%...%` и shell-метасимволы, поскольку config загружается от root.
+3. `nfqws2 --dry-run` разбирает аргументы, загружает Lua-скрипты и списки до изменения конфига.
 4. Конфиг записывается атомарно и содержит маркеры выбранной стратегии и режимов.
 5. Сервис перезапускается только после успешной проверки; при ошибке возвращаются прежний конфиг и состояние сервиса.
 6. `lib/zconfig.sh` дополнительно пишет `init.d/sysv/custom.d/50-sonar-udp-conntrack`. В POSTNAT-режиме zapret помечает сгенерированные копии как `notrack`: для TCP это безвредно, потому что десинк идёт после рукопожатия, а для UDP conntrack-запись не подтверждается, поэтому ответы не сопоставляются с соединением и режутся политикой firewall по умолчанию. Хук возвращает tracking только UDP-копиям нефрагментированного IPv4; TCP, IPv6 и фрагменты остаются нетронутыми. `sonar doctor` показывает, применён ли он.
@@ -194,7 +205,7 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 
 - Файлы установки в `/opt` принадлежат root; `sudoers` не изменяется.
 - Исполняемый shell-конфиг создаётся только из санитизированной стратегии.
-- Бинарники zapret сверяются с `sha256sum.txt` upstream-релиза.
+- Бинарники zapret2 (`nfqws2`, `ip2net`, `mdig`) сверяются с `sha256sum.txt` upstream-релиза; `lua/`, `init.d/` и `common/` в него не входят и загружаются по TLS.
 - Self-update использует собственный release archive и `SHA256SUMS`, проверяет структуру и синтаксис до атомарного переключения версии.
 - Release asset собирается воспроизводимо только после тестов точного tag commit. Workflow создаёт draft release; после проверки русскоязычных release notes он публикуется вручную и делает его тег и assets неизменяемыми.
 - У Flowseal нет опубликованного checksum-файла; архив загружается по TLS и проверяется структурно.
@@ -232,7 +243,7 @@ contrib/bash-completion.sh   completion для bash
 
 ## Благодарности
 
-- [bol-van/zapret](https://github.com/bol-van/zapret) — движок обхода DPI
+- [bol-van/zapret2](https://github.com/bol-van/zapret2) — движок обхода DPI (Lua-стратегии)
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — стратегии
 
 ## Лицензия

@@ -18,15 +18,15 @@ cat > "$BAT_DIR/general (TEST).bat" <<'BAT'
 set WF_TCP=443
 set WF_UDP=443,50000-50100
 
-"%BIN%winws.exe" ^
-  --wf-tcp=443 --wf-udp=443,50000-50100 ^
+"%BIN%winws2.exe" ^
+  --wf-tcp-out=443 --wf-udp-out=443,50000-50100 ^
   --qnum=200 --dpi-desync=fake,split2 --dpi-desync-tls=ja3_sni ^
   --dpi-desync-fake-tls=0x1234567890ab ^
   --hostlist="%LISTS%list-general.txt" ^
   --hostlist-exclude="%LISTS%list-exclude.txt" ^
   --new ^
   --dpi-desync=fake,split2 ^
-  --wf-udp=443 --wf-raw=70726f78785f70726f7879
+  --wf-udp-out=443 --wf-raw=70726f78785f70726f7879
 
 exit /b
 set AFTER_WINWS=must-not-leak
@@ -75,9 +75,9 @@ if [[ "$ZF_OPT" != *"--dpi-desync=fake"* ]]; then
 fi
 echo "PASS: expected arguments present"
 
-# Batch-команды после winws.exe не должны попадать в Linux-конфигурацию.
+# Batch-команды после winws2.exe не должны попадать в Linux-конфигурацию.
 if [[ "$ZF_OPT" == *"exit"* || "$ZF_OPT" == *"AFTER_WINWS"* || "$ZF_OPT" == *"another-command"* ]]; then
-    echo "FAIL: commands after winws.exe leaked into ZF_OPT"
+    echo "FAIL: commands after winws2.exe leaked into ZF_OPT"
     exit 1
 fi
 echo "PASS: trailing batch commands ignored"
@@ -92,7 +92,7 @@ fi
 
 cat > "$BAT_DIR/general (CARET).bat" <<'BAT'
 @echo off
-"%BIN%winws.exe" --wf-tcp=443 --dpi-desync=fake --dpi-desync-fooling=badseq^^
+"%BIN%winws2.exe" --wf-tcp-out=443 --dpi-desync=fake --dpi-desync-fooling=badseq^^
 exit /b
 set AFTER_LITERAL_CARET=must-not-leak
 BAT
@@ -106,7 +106,7 @@ echo "PASS: escaped trailing caret is preserved"
 
 cat > "$BAT_DIR/general (TRIPLE CARET).bat" <<'BAT'
 @echo off
-"%BIN%winws.exe" --wf-tcp=443 --dpi-desync=fake --dpi-desync-fooling=badseq^^^
+"%BIN%winws2.exe" --wf-tcp-out=443 --dpi-desync=fake --dpi-desync-fooling=badseq^^^
   --new --dpi-desync=split2
 exit /b
 BAT

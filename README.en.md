@@ -10,9 +10,9 @@
   <img src=".github/social-preview.png" alt="zapret-sonar" width="640">
 </p>
 
-A Linux wrapper for GNU/Linux systems with `systemd`, built around [zapret](https://github.com/bol-van/zapret) v1 and [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) strategies. It translates Flowseal `.bat` strategies into `nfqws` arguments and manages installation, selection, checks, and updates.
+A Linux wrapper for GNU/Linux systems with `systemd`, built around [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x strategies. It translates Flowseal `.bat` strategies (profiles + Lua) into `nfqws2` arguments and manages installation, selection, checks, and updates.
 
-> zapret v1 is in EOL mode: upstream only provides bug fixes. zapret2 is not supported yet and is being investigated separately.
+> Version 2.0.0 runs on zapret2 and Flowseal 2.x. An existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x) is migrated to zapret2 by `sudo sonar migrate` — see [Migration from 1.x](#migration-from-1x-zapret-v1).
 
 ## Navigation
 
@@ -29,7 +29,7 @@ A Linux wrapper for GNU/Linux systems with `systemd`, built around [zapret](http
 
 Before running it, note that `sudo sonar try --keep` temporarily stops and repeatedly restarts the service. On a server or remote host, this may interrupt active connections.
 
-`install.sh` downloads `zapret` and Flowseal strategies from GitHub, verifies the binaries, installs them under `/opt/zapret`, and creates a systemd service. Autostart is not enabled automatically: choose a working strategy first.
+`install.sh` downloads `zapret2` and Flowseal 2.x strategies from GitHub, verifies the binaries, installs them under `/opt/zapret`, and creates a systemd service. Autostart is not enabled automatically: choose a working strategy first.
 
 ```bash
 git clone https://github.com/zero-oxygen/zapret-sonar.git
@@ -48,13 +48,13 @@ The documented installation path intentionally uses a checkout instead of `curl 
 
 ## What it is and is not
 
-- A GNU/Linux tool built around `systemd`, `nfqws`, and nftables.
+- A GNU/Linux tool built around `systemd`, `nfqws2`, and nftables.
 - Supported scope is Linux with `systemd`; OpenRC, runit, s6, dinit, and other init systems are not supported currently.
 - Not a VPN or proxy: traffic is not routed through a third-party server.
 - Not an independent strategy collection: strategies and lists come from Flowseal.
 - Results depend on the provider, blocking method, and protocol.
 - Do not install it over another zapret deployment: processes and NFQUEUE rules will conflict.
-- To explicitly migrate a plain zapret v1 deployment, use `sudo env MIGRATE_ZAPRET=1 ./install.sh`; otherwise the installer stops.
+- To explicitly migrate an unmanaged plain zapret v1 deployment (not zapret-sonar), use `sudo env MIGRATE_ZAPRET=1 ./install.sh`; otherwise the installer stops. A managed zapret-sonar 1.x installation is migrated by `sudo sonar migrate`.
 - `sonar check` tests specific HTTP/CDN targets and, when supported by the installed `curl`, probes Discord over HTTP/3 without TCP fallback. Success does not prove that Discord Voice, YouTube video, or zapret itself is working.
 
 ## If it does not work
@@ -71,8 +71,8 @@ sonar log
 Also check:
 
 1. Secure DNS. DoT/DoH is recommended and required when your provider tampers with DNS. `sonar status` detects system-wide DoT via `systemd-resolved`, but not browser DoH.
-2. IPv6. The generated config uses `DISABLE_IPV6=1`; working IPv6 may bypass `nfqws`.
-3. Tunnels. A client-side full tunnel may route checks around local `nfqws`. A server-side WG/AWG interface intentionally forwarded through NFQUEUE is not an error by itself.
+2. IPv6. The generated config uses `DISABLE_IPV6=1`; working IPv6 may bypass `nfqws2`.
+3. Tunnels. A client-side full tunnel may route checks around local `nfqws2`. A server-side WG/AWG interface intentionally forwarded through NFQUEUE is not an error by itself.
 4. If no strategy works, use `/opt/zapret/blockcheck.sh` for deeper parameter testing.
 
 ## Requirements
@@ -105,9 +105,9 @@ Installation, reinstallation, service management, and uninstall are tested on Ub
 | Command | Purpose |
 |---|---|
 | `sonar check [--json\|--json-v2]` | Check HTTP/CDN and HTTP/3/QUIC; JSON v1 preserves the previous HTTP/content scope, while v2 adds categories and individual results |
-| `sonar doctor` | Check the service, config, nfqws, and active strategy; `sudo sonar doctor` also verifies firewall interception |
+| `sonar doctor` | Check the service, config, nfqws2, and active strategy; `sudo sonar doctor` also verifies firewall interception |
 | `sonar status [--json]` | Show state, modes, and versions; JSON excludes preflight checks |
-| `sonar validate [--json]` | Validate every strategy through translation and `nfqws --dry-run` without applying it |
+| `sonar validate [--json]` | Validate every strategy through translation and `nfqws2 --dry-run` without applying it |
 | `sonar export-diagnostic [--output file]` | Safe issue JSON without raw config, logs, addresses, or user lists |
 | `sonar log [-f] [period]` | Show the systemd journal |
 | `sonar --debug <command>` | Enable shell tracing and verbose curl output |
@@ -132,9 +132,10 @@ The process exit status matches the command result: `0` means success and a non-
 
 | Command | Purpose |
 |---|---|
-| `sudo sonar update [--force]` | Update Flowseal strategies, lists, and `.bin` payloads |
-| `sudo sonar upgrade [--force]` | Update `nfqws`, `ip2net`, and `mdig` with SHA-256 verification |
-| `sonar self-update [--force] [--version <version>]` | Update zapret-sonar from a release asset with SHA-256 verification and rollback |
+| `sudo sonar update [--force]` | Update Flowseal 2.x strategies, lists, `.bin` payloads, and `lua/` |
+| `sudo sonar upgrade [--force]` | Update the zapret2 engine (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) with SHA-256 verification |
+| `sonar self-update [--force] [--version <version>]` | Update zapret-sonar from a release asset with SHA-256 verification and rollback; on an installation with the zapret v1 engine it performs the migration instead |
+| `sudo sonar migrate` | Migrate a zapret-sonar 1.x installation (zapret v1 engine) to zapret2 and Flowseal 2.x with backup and rollback |
 | `sonar snapshots [--json]` | List the current and rollback Flowseal snapshots |
 | `sudo sonar rollback [snapshot]` | Switch to the previous or selected Flowseal snapshot |
 | `sudo sonar start\|stop\|restart` | Control the service |
@@ -169,12 +170,12 @@ The settings section can add, list, and remove user sites, update Flowseal, roll
 ## How it works
 
 ```text
-Flowseal .bat -> translate.sh -> NFQWS_OPT -> nfqws --dry-run -> config -> systemctl restart
+Flowseal 2.x .bat (+ lua/) -> translate.sh -> NFQWS2_OPT -> nfqws2 --dry-run -> config -> systemctl restart
 ```
 
-1. `lib/translate.sh` extracts `winws.exe` arguments, adapts paths, and discards Windows batch commands.
-2. The result is checked for shell metacharacters because the config is sourced as root.
-3. `nfqws --dry-run` validates arguments and referenced files before the config changes.
+1. `lib/translate.sh` extracts `winws2.exe` arguments, substitutes `%BIN%`, `%LISTS%`, `%LUA%`, `%GameFilter*%` and `%YoutubeWS*%`, strips WinDivert flags (`--wf-*`), and discards Windows batch commands.
+2. The result is checked for unresolved `%...%` placeholders and shell metacharacters because the config is sourced as root.
+3. `nfqws2 --dry-run` parses arguments and loads Lua scripts and lists before the config changes.
 4. The config is written atomically and stores the selected strategy and modes.
 5. The service is restarted only after successful validation; the previous config and service state are restored on failure.
 6. `lib/zconfig.sh` also writes `init.d/sysv/custom.d/50-sonar-udp-conntrack`. In zapret's POSTNAT mode generated copies are marked `notrack`; for TCP this is harmless because desync runs after the handshake, but for UDP the conntrack entry would never be confirmed, so replies are not matched to the flow and are dropped by the default firewall policy. The hook restores tracking for unfragmented IPv4 UDP copies only, leaving TCP, IPv6 and fragments untouched. `sonar doctor` reports whether it is applied.
@@ -194,7 +195,7 @@ If Flowseal is temporarily unavailable, the active tree keeps working. List reta
 
 - Installed files under `/opt` are root-owned; sudoers is not modified.
 - The executable shell config is generated only from sanitized strategy data.
-- zapret binaries are verified against the upstream release `sha256sum.txt`.
+- zapret2 binaries (`nfqws2`, `ip2net`, `mdig`) are verified against the upstream release `sha256sum.txt`; `lua/`, `init.d/`, and `common/` are not listed there and are fetched over TLS.
 - Self-update uses a dedicated release archive and `SHA256SUMS`, validating structure and syntax before an atomic version switch.
 - The release asset is built reproducibly only after the exact tag commit passes the test suite. The workflow creates a draft release; after its Russian-first notes are reviewed, it is published manually and makes its tag and assets immutable.
 - Flowseal does not publish a checksum file; its archive is fetched over TLS and validated structurally.
@@ -232,7 +233,7 @@ contrib/bash-completion.sh   bash completion
 
 ## Credits
 
-- [bol-van/zapret](https://github.com/bol-van/zapret) — DPI bypass engine
+- [bol-van/zapret2](https://github.com/bol-van/zapret2) — DPI bypass engine (Lua strategies)
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — strategies
 
 ## License

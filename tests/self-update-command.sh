@@ -14,7 +14,7 @@ export ZF_INSTALL_ROOT="$TEST_DIR/install"
 export ZF_ZAPRET_BASE="$TEST_DIR/zapret"
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
-mkdir -p "$ZF_INSTALL_ROOT/releases/old" "$ZF_INSTALL_ROOT/lib" "$ZF_ZAPRET_BASE/nfq" "$ZF_RUNTIME_DIR" \
+mkdir -p "$ZF_INSTALL_ROOT/releases/old" "$ZF_INSTALL_ROOT/lib" "$ZF_ZAPRET_BASE/nfq2" "$ZF_RUNTIME_DIR" \
     "$ZF_ZAPRET_BASE/init.d/sysv/custom.d"
 printf '#!/usr/bin/env bash\nprintf "zapret-sonar 1.2.2\\n"\n' > "$ZF_INSTALL_ROOT/releases/old/zapret-sonar"
 chmod +x "$ZF_INSTALL_ROOT/releases/old/zapret-sonar"
@@ -25,8 +25,8 @@ root=$(cd "$(dirname "$0")" && pwd)
 exec "$root/current/zapret-sonar" "$@"
 EOF
 chmod +x "$ZF_INSTALL_ROOT/zapret-sonar"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 
 # shellcheck source=../zapret-sonar
 source "$PROJECT_DIR/zapret-sonar"

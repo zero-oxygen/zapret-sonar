@@ -13,14 +13,14 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 base="$TEST_DIR/zapret"
 tree="$base/flowseal-current"
 fake_bin="$TEST_DIR/bin"
-mkdir -p "$tree/strategies" "$tree/bin" "$tree/lists" "$base/nfq" "$TEST_DIR/run" "$TEST_DIR/cache" "$fake_bin"
+mkdir -p "$tree/strategies" "$tree/bin" "$tree/lists" "$base/nfq2" "$TEST_DIR/run" "$TEST_DIR/cache" "$fake_bin"
 printf '@echo off\ninvalid\n' > "$tree/strategies/general.bat"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$base/nfq/nfqws"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$base/nfq2/nfqws2"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$fake_bin/curl"
 printf '#!/usr/bin/env bash\nexit 23\n' > "$fake_bin/systemctl"
 printf '#!/usr/bin/env bash\nexit 24\n' > "$fake_bin/journalctl"
 printf '#!/usr/bin/env bash\nexit 23\n' > "$fake_bin/sudo"
-chmod +x "$base/nfq/nfqws" "$fake_bin/"*
+chmod +x "$base/nfq2/nfqws2" "$fake_bin/"*
 
 run_cli() {
     set +e
@@ -64,8 +64,8 @@ cat > "$TEST_DIR/cache/update-check" <<EOF
 check_state=ok
 flowseal_local=1.10.2
 flowseal_remote=1.10.2
-zapret_local=v72.13
-zapret_remote=v72.13
+zapret_local=v1.0.9
+zapret_remote=v1.0.9
 sonar_remote=9.9.9
 last_check=$(date +%s)
 EOF

@@ -31,7 +31,7 @@ zf_self_validate_tree() {
         esac
     done < "$tree/RELEASE"
     (( seen == 1 )) && [[ "$version" == "$expected" ]] || return 1
-    for file in zapret-sonar zapret-sonar-tui lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh; do
+    for file in zapret-sonar zapret-sonar-tui lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh lib/migrate.sh; do
         [[ -f "$tree/$file" && ! -L "$tree/$file" ]] || return 1
         bash -n "$tree/$file" || return 1
     done
@@ -52,7 +52,7 @@ zf_self_validate_archive() {
         [[ -z "${seen[$member]:-}" ]] || return 1
         seen[$member]=1
     done < <(tar -tvzf "$archive" | sed -E 's/^(.).* [^ ]+$/\1\t&/' | sed -E 's/^(.)(.*\t).* ([^ ]+)$/\1\t\3/')
-    for member in RELEASE zapret-sonar zapret-sonar-tui lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh; do
+    for member in RELEASE zapret-sonar zapret-sonar-tui lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh lib/migrate.sh; do
         [[ -n "${seen[${prefix}${member}]:-}" ]] || return 1
     done
 }

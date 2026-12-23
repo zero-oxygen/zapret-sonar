@@ -5,7 +5,7 @@ _ZF_FLOWSEAL_SH=1
 
 # Поколение Flowseal, совместимое с текущим backend.
 # 1 — winws.exe + zapret v1 (nfqws); 2 — winws2.exe + zapret2 (nfqws2, Lua-профили).
-ZF_FLOWSEAL_SUPPORTED_MAJOR="${ZF_FLOWSEAL_SUPPORTED_MAJOR:-1}"
+ZF_FLOWSEAL_SUPPORTED_MAJOR="${ZF_FLOWSEAL_SUPPORTED_MAJOR:-2}"
 
 # zf_flowseal_major VERSION — мажорная версия Flowseal (ведущий v допускается).
 zf_flowseal_major() {
@@ -42,11 +42,11 @@ zf_flowseal_tree_major() {
 
 zf_prepare_flowseal_tree() {
     local src="$1" dest="$2" old_lists="${3:-}"
-    local sdir="$dest/strategies" bdir="$dest/bin" ldir="$dest/lists"
+    local sdir="$dest/strategies" bdir="$dest/bin" ldir="$dest/lists" luadir="$dest/lua"
     local file name count=0
 
-    [[ -d "$src/bin" && -d "$src/lists" ]] || return 1
-    mkdir -p "$sdir" "$bdir" "$ldir" || return 1
+    [[ -d "$src/bin" && -d "$src/lists" && -d "$src/lua" ]] || return 1
+    mkdir -p "$sdir" "$bdir" "$ldir" "$luadir" || return 1
 
     for file in "$src"/*.bat; do
         [[ -f "$file" ]] || continue
@@ -67,6 +67,13 @@ zf_prepare_flowseal_tree() {
         [[ -f "$file" ]] || continue
         install -m 644 "$file" "$ldir/" || return 1
     done
+
+    # Lua-профили zapret2: blobs.lua, zapret-lib.lua, zapret-antidpi.lua и др.
+    for file in "$src/lua"/*.lua; do
+        [[ -f "$file" ]] || continue
+        install -m 644 "$file" "$luadir/" || return 1
+    done
+    find "$luadir" -maxdepth 1 -name '*.lua' -print -quit | grep -q . || return 1
 
     if [[ -d "$old_lists" ]]; then
         for file in "$old_lists"/*-user.txt; do

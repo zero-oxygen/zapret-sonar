@@ -1,4 +1,4 @@
 # name	file	url	sha256
-zapret	zapret-v72.13.tar.gz	https://github.com/bol-van/zapret/releases/download/v72.13/zapret-v72.13.tar.gz	25c74e6c5f48963fa244c2955e76694a07c39447245a0457e2efdc74b3317e68
-zapret-sums	sha256sum.txt	https://github.com/bol-van/zapret/releases/download/v72.13/sha256sum.txt	3fbb8e0a99c6cd7cdc1acc316bdb6dd279e5595587f1398d3baef25e66cd4d5d
-flowseal	zapret-discord-youtube-1.10.4.tar.gz	https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.4/zapret-discord-youtube-1.10.4.tar.gz	d64ec43e562dbeb0b11f8c0325a2f6fd61a0321bfcc3c40a23f020c553f3fdb6
+zapret2	zapret2-v1.0.9.tar.gz	https://github.com/bol-van/zapret2/releases/download/v1.0.9/zapret2-v1.0.9.tar.gz	00144e38f19ad1a82e5671310fcf854f0a27a7af3a17e2038b027336eb8caac6
+zapret2-sums	sha256sum.txt	https://github.com/bol-van/zapret2/releases/download/v1.0.9/sha256sum.txt	53ebde5b1bbb0cfad399b5cfbac6ade9d7137b03ccf55070bdd507bab79c741e
+flowseal	zapret-discord-youtube-2.0.0.tar.gz	https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.tar.gz	9227bf569827cb7deb9b36a0fcc63f1616539d252b3e18d1a1307e9c3f2366e3

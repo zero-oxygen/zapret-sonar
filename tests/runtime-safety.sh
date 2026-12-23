@@ -10,9 +10,9 @@ export ZF_LIBRARY_MODE=1
 export ZF_ZAPRET_BASE="$TEST_DIR/zapret"
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
-mkdir -p "$ZF_ZAPRET_BASE/nfq" "$ZF_RUNTIME_DIR"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+mkdir -p "$ZF_ZAPRET_BASE/nfq2" "$ZF_RUNTIME_DIR"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 printf '1.10.2\n' > "$ZF_ZAPRET_BASE/.flowseal-version"
 
 # shellcheck source=../zapret-sonar
@@ -32,8 +32,8 @@ cat > "$tmp" <<'CACHE'
 check_state=ok
 flowseal_local=1.10.2
 flowseal_remote=1.10.2
-zapret_local=v72.13
-zapret_remote=v72.13
+zapret_local=v1.0.9
+zapret_remote=v1.0.9
 sonar_remote=1.2.2
 last_check=9999999999
 CACHE
@@ -64,8 +64,8 @@ cat > "$ZF_UPDATE_CACHE_DIR/update-check" <<EOF
 check_state=ok
 flowseal_local=1.10.2
 flowseal_remote=1.10.2
-zapret_local=v72.13
-zapret_remote=v72.13
+zapret_local=v1.0.9
+zapret_remote=v1.0.9
 sonar_remote=1.2.2
 last_check=slot[\$(touch $marker)]
 EOF

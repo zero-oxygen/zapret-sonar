@@ -13,19 +13,20 @@ export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
 mkdir -p "$ZF_ZAPRET_BASE/.flowseal-releases/old/strategies" \
     "$ZF_ZAPRET_BASE/.flowseal-releases/old/bin" \
     "$ZF_ZAPRET_BASE/.flowseal-releases/old/lists" \
-    "$ZF_ZAPRET_BASE/nfq"
+    "$ZF_ZAPRET_BASE/nfq2"
 ln -s '.flowseal-releases/old' "$ZF_ZAPRET_BASE/flowseal-current"
 printf '1.0.0\n' > "$ZF_ZAPRET_BASE/.flowseal-version"
 printf '# zapret-sonar-strategy: general.bat\n# zapret-sonar-gamefilter: off\n# zapret-sonar-ipset: none\n' > "$ZF_ZAPRET_BASE/config"
-printf '@echo off\n"%%BIN%%winws.exe" --wf-tcp=443 --dpi-desync=fake\n' \
+printf '@echo off\n"%%BIN%%winws2.exe" --wf-tcp-out=443 --dpi-desync=fake\n' \
     > "$ZF_ZAPRET_BASE/.flowseal-releases/old/strategies/general.bat"
 : > "$ZF_ZAPRET_BASE/.flowseal-releases/old/bin/fake.bin"
 printf '203.0.113.113/32\n' > "$ZF_ZAPRET_BASE/.flowseal-releases/old/lists/ipset-all.txt"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 
-mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists"
-printf '@echo off\n"%%BIN%%winws.exe" --wf-tcp=443 --dpi-desync=fake\n' > "$TEST_DIR/source/general.bat"
+mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists" "$TEST_DIR/source/lua"
+printf '@echo off\n"%%BIN%%winws2.exe" --wf-tcp-out=443 --dpi-desync=fake\n' > "$TEST_DIR/source/general.bat"
+printf 'lua\n' > "$TEST_DIR/source/lua/blobs.lua"
 : > "$TEST_DIR/source/bin/fake.bin"
 printf '203.0.113.113/32\n' > "$TEST_DIR/source/lists/ipset-all.txt"
 tar -czf "$TEST_DIR/flowseal.tar.gz" -C "$TEST_DIR" source
@@ -34,7 +35,7 @@ tar -czf "$TEST_DIR/flowseal.tar.gz" -C "$TEST_DIR" source
 source "$PROJECT_DIR/zapret-sonar"
 need_root() { return 0; }
 _zf_lock() { :; }
-_zf_github_latest_tag() { printf '1.5.0\n'; }
+_zf_github_latest_tag() { printf '2.5.0\n'; }
 curl() {
     local out=""
     while (( $# )); do

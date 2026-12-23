@@ -25,11 +25,11 @@ capture_failure() {
     systemctl status zapret --no-pager > "$ARTIFACT_DIR/systemctl-status.txt" 2>&1
     systemctl is-enabled zapret > "$ARTIFACT_DIR/systemctl-enabled.txt" 2>&1
     journalctl -u zapret --no-pager > "$ARTIFACT_DIR/journal.txt" 2>&1
-    ls -ldZ /opt/zapret /opt/zapret/init.d /opt/zapret/init.d/sysv /opt/zapret/init.d/sysv/zapret \
+    ls -ldZ /opt/zapret /opt/zapret/init.d /opt/zapret/init.d/sysv /opt/zapret/init.d/sysv/zapret2 \
         > "$ARTIFACT_DIR/selinux-contexts.txt" 2>&1
     ps -ef > "$ARTIFACT_DIR/processes.txt" 2>&1
     for proc in /proc/[0-9]*; do
-        [[ "$(readlink "$proc/exe" 2>/dev/null)" == /opt/zapret/nfq/nfqws ]] || continue
+        [[ "$(readlink "$proc/exe" 2>/dev/null)" == /opt/zapret/nfq2/nfqws2 ]] || continue
         tr '\0' ' ' < "$proc/cmdline"
         printf '\n'
     done > "$ARTIFACT_DIR/nfqws-argv.txt" 2>&1
@@ -46,7 +46,7 @@ cleanup_guest() {
     if command -v nft >/dev/null 2>&1 && nft list table inet zapret >/dev/null 2>&1; then
         nft delete table inet zapret >/dev/null 2>&1 || true
     fi
-    if [[ -f /opt/zapret/nfq/nfqws ]]; then
+    if [[ -f /opt/zapret/nfq2/nfqws2 ]]; then
         printf 'y\n' | env PATH="${COMMAND_PATH:-$PATH}" /usr/local/bin/sonar uninstall >/dev/null 2>&1 || true
     fi
 }
@@ -124,13 +124,13 @@ nfqws_pids() {
     for proc in /proc/[0-9]*; do
         exe=$(readlink "$proc/exe" 2>/dev/null || true)
         comm=$(cat "$proc/comm" 2>/dev/null || true)
-        [[ "$exe" == /opt/zapret/nfq/nfqws || "$exe" == '/opt/zapret/nfq/nfqws (deleted)' || "$comm" == nfqws ]] || continue
+        [[ "$exe" == /opt/zapret/nfq2/nfqws2 || "$exe" == '/opt/zapret/nfq2/nfqws2 (deleted)' || "$comm" == nfqws2 ]] || continue
         printf '%s\n' "${proc##*/}"
     done
 }
 
 assert_layout() {
-    [[ -x /opt/zapret/nfq/nfqws ]] || fail 'nfqws is not installed'
+    [[ -x /opt/zapret/nfq2/nfqws2 ]] || fail 'nfqws2 is not installed'
     [[ -L /opt/zapret/zapret-sonar/current ]] || fail 'versioned current link is missing'
     local release_version
     release_version=$(sed -n 's/^version=//p' "$RUN_DIR/source/RELEASE")
@@ -151,19 +151,19 @@ assert_layout() {
 assert_validate() {
     local result
     result=$(run_command sonar validate --json)
-    jq -e '.ok == true and .summary == {total: 22, passed: 22, failed: 0}' <<< "$result" >/dev/null \
-        || fail 'validate JSON summary is not 22/22'
+    jq -e '.ok == true and .summary == {total: 24, passed: 24, failed: 0}' <<< "$result" >/dev/null \
+        || fail 'validate JSON summary is not 24/24'
 }
 
 assert_running() {
     assert_eq active "$(systemctl is-active zapret)" 'zapret service is not active'
     local pids
     pids=$(nfqws_pids)
-    assert_eq 1 "$(wc -w <<< "$pids")" 'expected exactly one installed nfqws process'
+    assert_eq 1 "$(wc -w <<< "$pids")" 'expected exactly one installed nfqws2 process'
     grep -Eq '(^|/)system\.slice/zapret\.service$' "/proc/$pids/cgroup" \
-        || fail 'nfqws process is not tracked in the zapret service cgroup'
+        || fail 'nfqws2 process is not tracked in the zapret service cgroup'
     tr '\0' ' ' < "/proc/$pids/cmdline" | grep -Eq -- '(^| )--qnum(=| )200( |$)' \
-        || fail 'nfqws does not use queue 200'
+        || fail 'nfqws2 does not use queue 200'
     run_command sonar doctor | tee "$RUN_DIR/doctor.txt" || {
         nft list tables >&2 || true
         nft list table inet zapret >&2 || true
@@ -322,7 +322,7 @@ assert_state_preserved() {
 }
 
 assert_uninstalled() {
-    [[ -z "$(nfqws_pids)" ]] || fail 'nfqws process remains after uninstall'
+    [[ -z "$(nfqws_pids)" ]] || fail 'nfqws2 process remains after uninstall'
     assert_absent /opt/zapret
     assert_absent /etc/systemd/system/zapret.service
     local link
@@ -366,7 +366,7 @@ main() {
     first_pid=$(nfqws_pids)
     run_command sonar restart
     second_pid=$(nfqws_pids)
-    [[ "$first_pid" != "$second_pid" ]] || fail 'restart did not replace the nfqws PID'
+    [[ "$first_pid" != "$second_pid" ]] || fail 'restart did not replace the nfqws2 PID'
     assert_running
 
     user_list=$(find /opt/zapret/flowseal-current/lists -type f -name '*-user.txt' -print -quit)
