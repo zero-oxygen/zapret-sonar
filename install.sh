@@ -332,7 +332,7 @@ fetch_flowseal() {
     local major
     major=$(zf_flowseal_tree_major "$root" || true)
     if [[ -n "$major" && "$major" != "$ZF_FLOWSEAL_SUPPORTED_MAJOR" ]]; then
-        die "Flowseal $FLOWSEAL_VER — поколение $major (winws2/Lua), а этот установщик ставит zapret v1 и поддерживает поколение $ZF_FLOWSEAL_SUPPORTED_MAJOR; укажите FLOWSEAL_VER из ряда 1.x"
+        die "Flowseal $FLOWSEAL_VER несовместим с zapret2: набор поколения $major (winws2/Lua), нужен ряд $ZF_FLOWSEAL_SUPPORTED_MAJOR.x; укажите FLOWSEAL_VER"
     fi
     FETCHED_FLOWSEAL="$root"
 }
