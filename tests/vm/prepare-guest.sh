@@ -12,7 +12,8 @@ case "$image_id" in
         done < <(find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -print)
         missing=()
         for package in bash curl tar coreutils findutils grep sed util-linux iproute2 systemd nftables iptables ipset jq; do
-            dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii ' || missing+=("$package")
+            state=$(dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null || true)
+            [[ "$state" == 'ii '* ]] || missing+=("$package")
         done
         if (( ${#missing[@]} > 0 )); then
             # The pinned release image already contains signed package indexes.

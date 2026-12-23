@@ -68,12 +68,12 @@ zf_translate "$dir/strategies/general (ALT).bat" "$dir/bin" "$dir/lists" off
 printf 'PASS: Flowseal 2.x strategy translates to an nfqws2 argument line\n'
 
 refs=$(zf_referenced_files)
-printf '%s\n' "$refs" | grep -qxF "$dir/lua/blobs.lua"
-printf '%s\n' "$refs" | grep -qxF "$dir/lua/zapret-lib.lua"
-printf '%s\n' "$refs" | grep -qxF "$dir/lua/wssize-compensate.lua"
-printf '%s\n' "$refs" | grep -qxF "$dir/lists/list-general.txt"
-printf '%s\n' "$refs" | grep -qxF "$dir/lists/ipset-exclude.txt"
-! printf '%s\n' "$refs" | grep -q 'zero4'
+grep -qxF "$dir/lua/blobs.lua" <<< "$refs"
+grep -qxF "$dir/lua/zapret-lib.lua" <<< "$refs"
+grep -qxF "$dir/lua/wssize-compensate.lua" <<< "$refs"
+grep -qxF "$dir/lists/list-general.txt" <<< "$refs"
+grep -qxF "$dir/lists/ipset-exclude.txt" <<< "$refs"
+! grep -q 'zero4' <<< "$refs"
 printf 'PASS: referenced Lua scripts and lists are reported\n'
 
 # GameFilter on/off keeps the firewall port list valid.
