@@ -21,9 +21,11 @@ ZF_HEALTH_TIMEOUT="${ZF_HEALTH_TIMEOUT:-8}"
 ZF_HEALTH_QUIC_TIMEOUT="${ZF_HEALTH_QUIC_TIMEOUT:-5}"
 ZF_HEALTH_INCLUDE_QUIC="${ZF_HEALTH_INCLUDE_QUIC:-1}"
 
-# Цвета для CLI-вывода: включаются только в интерактивном терминале.
-# В параллельном режиме (fork) наследуются дочерними процессами.
-if [[ -t 1 ]]; then
+# Цвета для CLI-вывода: включаются только в интерактивном терминале и
+# отключаются при NO_COLOR (https://no-color.org/). Палитра — ANSI 0-15,
+# поэтому вывод следует теме терминала. В параллельном режиме (fork)
+# переменные наследуются дочерними процессами.
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
     _ZF_C_OK=$'\033[32m' _ZF_C_BAD=$'\033[31m' _ZF_C_WARN=$'\033[33m' _ZF_C_DIM=$'\033[2m' _ZF_C_OFF=$'\033[0m'
 else
     _ZF_C_OK='' _ZF_C_BAD='' _ZF_C_WARN='' _ZF_C_DIM='' _ZF_C_OFF=''

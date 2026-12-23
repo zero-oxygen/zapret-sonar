@@ -27,17 +27,18 @@ CLI="${TUI_INSTALL_ROOT:-$TUI_DIR}/zapret-sonar"
 [[ -x "$CLI" ]] || { printf 'не найден zapret-sonar рядом с TUI: %s\n' "$CLI" >&2; exit 1; }
 command -v fzf >/dev/null 2>&1 || { printf 'нужен fzf: pacman -S fzf\n' >&2; exit 1; }
 
-# Палитра Tokyo Night задана явно: встроенная тема fzf по умолчанию берёт
-# 256-индексные цвета из темы терминала, а динамические темы бывают
-# монохромными — меню и предпросмотр теряли все акценты. bg:-1 оставляет
-# фон терминала (и его прозрачность) нетронутым.
-FZF_COLOR='fg:#c0caf5,bg:-1,hl:#7aa2f7,fg+:#c0caf5,bg+:#292e42,hl+:#7dcfff,info:#7aa2f7,border:#3b4261,label:#7aa2f7,query:#c0caf5,prompt:#7aa2f7,pointer:#bb9af7,marker:#9ece6a,spinner:#7dcfff,header:#7aa2f7,separator:#3b4261,scrollbar:#3b4261'
+# Цвета берутся из палитры терминала (ANSI 0-15), как в btop: тема
+# пользователя (foot/Noctalia, тёмная/светлая, ssh) применяется сама.
+# Встроенную тему fzf использовать нельзя — она берёт 256-индексные серые,
+# которые не следуют за ANSI-палитрой и делают меню монохромным.
+# bg:-1 сохраняет фон терминала и его прозрачность.
+FZF_COLOR='fg:-1,bg:-1,hl:cyan:bold,fg+:cyan:bold,bg+:-1,hl+:bright-cyan:bold,info:cyan,prompt:cyan:bold,pointer:bright-magenta,marker:green,spinner:cyan,header:cyan,border:bright-black,label:cyan,query:bright-white,separator:bright-black,scrollbar:bright-black'
 
 C_DIM=$'\033[2m'
-C_OK=$'\033[38;2;158;206;106m'
-C_BAD=$'\033[38;2;247;118;142m'
-C_ACC=$'\033[38;2;122;162;247m'
-C_WARN=$'\033[38;2;224;175;104m'
+C_OK=$'\033[32m'
+C_BAD=$'\033[31m'
+C_ACC=$'\033[36m'
+C_WARN=$'\033[33m'
 C_OFF=$'\033[0m'
 
 # Разделители между группами пунктов. Префикс не даст fzf найти их поиском,
