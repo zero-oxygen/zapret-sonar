@@ -351,6 +351,16 @@ install_zapret() {
 
     log "Установка zapret2 в $ZAPRET_BASE"
     mkdir -p "$ZAPRET_BASE"
+    # Убрать nft-таблицу прежнего поколения: иначе рядом с цепями zapret2
+    # останутся hook-цепи zapret v1 (дублирующий перехват).
+    if command -v nft >/dev/null 2>&1 && [[ "$(install_effective_fwtype 2>/dev/null || true)" == nftables ]]; then
+        local old_table
+        old_table=$(install_config_literal ZAPRET_NFT_TABLE 2>/dev/null || true)
+        old_table="${old_table:-zapret}"
+        if [[ "$old_table" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            nft delete table inet "$old_table" >/dev/null 2>&1 || true
+        fi
+    fi
     # zapret2 приходит на место zapret v1: убираем файлы, которых в zapret2
     # нет, чтобы не осталось смеси двух поколений.
     rm -rf "$ZAPRET_BASE/nfq" "$ZAPRET_BASE/tpws" "$ZAPRET_BASE/blockcheck.sh"

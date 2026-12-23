@@ -815,6 +815,16 @@ cmd_doctor() {
                     || ! prenat=$(nft list chain inet "$table" prenat 2>/dev/null); then
                     printf 'FAIL (не удалось прочитать nftables rules)\n'; failed=1
                 else
+                    # В zapret2 prerouting-hook вынесен в отдельную цепочку
+                    # prenat_hook, а prenat стал обычной целью jump (в v1
+                    # prenat сам был base chain).
+                    local prenat_hook pre_hooked=0
+                    prenat_hook=$(nft list chain inet "$table" prenat_hook 2>/dev/null || true)
+                    if [[ "$prenat" == *'hook prerouting'* ]]; then
+                        pre_hooked=1
+                    elif [[ "$prenat_hook" == *'hook prerouting'* && "$prenat_hook" == *'jump prenat'* ]]; then
+                        pre_hooked=1
+                    fi
                     expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
                     local post_tcp post_udp pre_tcp pre_udp
                     post_tcp=$(grep -Ec "tcp .*${expected}" <<< "$postnat" || true)
@@ -822,8 +832,8 @@ cmd_doctor() {
                     pre_tcp=$(grep -Ec "tcp .*${expected}" <<< "$prenat" || true)
                     pre_udp=$(grep -Ec "udp .*${expected}" <<< "$prenat" || true)
                     if (( post_tcp == 1 && post_udp == 1 && pre_tcp == 1 && pre_udp == 1 )) \
-                        && [[ "$postnat_hook" == *'hook postrouting'* && "$postnat_hook" == *'jump postnat'* \
-                              && "$prenat" == *'hook prerouting'* ]]; then
+                        && [[ "$postnat_hook" == *'hook postrouting'* && "$postnat_hook" == *'jump postnat'* ]] \
+                        && (( pre_hooked )); then
                         local predefrag hook_path hook_line notrack_line
                         predefrag=$(nft list chain inet "$table" predefrag_nfqws 2>/dev/null || true)
                         hook_path=$(zf_udp_conntrack_hook_path)
