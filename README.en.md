@@ -63,6 +63,7 @@ Before migrating, it is useful to save the current state (`sonar export-diagnost
 - Requires Linux with `systemd`; OpenRC, runit, s6, dinit, and other init systems are not supported currently.
 - Not a VPN or proxy: traffic is not routed through a third-party server.
 - Compatibility is verified with zapret2 v1.0.9 and Flowseal 2.0.0 (all 24 strategies). Strategies from other Flowseal 2.x versions may use unsupported constructs; the translator then fails with the file and element while leaving the active set untouched.
+- Flowseal 2.0.0 `Youtube`/`Googlevideo` profiles break TLS for non-browser clients (Python, yt-dlp, media players) when the provider does not block YouTube directly: browsers and curl pass because their ClientHello differs. If such clients fail, pick a strategy without the Youtube profile (for example, `general (ALT5).bat`) and run `sonar check`.
 - Not an independent strategy collection: strategies and lists come from Flowseal.
 - Results depend on the provider, blocking method, and protocol.
 - Do not install it over another zapret deployment: processes and NFQUEUE rules will conflict.
@@ -85,7 +86,7 @@ Also check:
 1. Secure DNS. DoT/DoH is recommended and required when your provider tampers with DNS. `sonar status` detects system-wide DoT via `systemd-resolved`, but not browser DoH.
 2. IPv6. The generated config uses `DISABLE_IPV6=1`; working IPv6 may bypass `nfqws2`.
 3. Tunnels. A client-side full tunnel may route checks around local `nfqws2`. A server-side WG/AWG interface intentionally forwarded through NFQUEUE is not an error by itself.
-4. If no strategy works, use `/opt/zapret/blockcheck.sh` for deeper parameter testing.
+4. If no strategy works, use `/opt/zapret/blockcheck2.sh` for deeper parameter testing.
 
 ## Requirements
 
