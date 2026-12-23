@@ -115,7 +115,16 @@ zf_write_config() {
         printf 'NFQWS2_TCP_PKT_IN=3\n'
         printf 'NFQWS2_UDP_PKT_OUT=12\n'
         printf 'NFQWS2_UDP_PKT_IN=3\n'
-        printf 'NFQWS2_OPT="\n%s\n"\n' "$ZF_OPT"
+        # blobs.lua из Flowseal ищет .bin рядом с cwd ("" и "bin/") и в EXEDIR;
+        # systemd запускает nfqws2 из чужого cwd, поэтому переключаем его на
+        # корень набора Flowseal (как это делает service.bat через --chdir).
+        local tree_dir="${ZF_FLOWSEAL_CURRENT:-}"
+        [[ -n "$tree_dir" ]] || tree_dir="$(dirname "${ZF_LISTS_DIR:-}")"
+        if [[ -n "$tree_dir" && -d "$tree_dir" ]]; then
+            printf 'NFQWS2_OPT="\n--chdir=%s\n%s\n"\n' "$tree_dir" "$ZF_OPT"
+        else
+            printf 'NFQWS2_OPT="\n%s\n"\n' "$ZF_OPT"
+        fi
     } > "$tmp" || { rm -f "$tmp"; return 1; }
 
     # Конфиг исполняется через `.` от root — синтаксическая ошибка означала бы

@@ -2278,7 +2278,7 @@ fi
 if zf_migrate_pending 2>/dev/null; then
     case "${1:-}" in
         ''|-h|--help|help|-v|--version|migrate|_migrate|self-update|_self_update) ;;
-        \*)
+        *)
             printf 'обнаружена установка zapret v1 (прежний движок):\n' >&2
             printf '  завершите миграцию: sudo sonar migrate (или повторите sudo sonar self-update)\n' >&2
             exit 1 ;;

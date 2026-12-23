@@ -132,6 +132,7 @@ grep -q '^QNUM=200$' "$base/config"
 grep -q '^ZAPRET_NFT_TABLE=zapret$' "$base/config"
 grep -q '^# zapret-sonar-strategy: general.bat$' "$base/config"
 grep -q -- '--lua-desync=fake' "$base/config"
+grep -q -- "--chdir=$base/flowseal-current" "$base/config"
 [[ ! -e "$base/config.orig" || ! -f "$base/config.orig" ]] || true
 grep -q "ExecStart=$base/init.d/sysv/zapret2 start" "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
 grep -q 'restart' "$SYSTEMCTL_LOG"
