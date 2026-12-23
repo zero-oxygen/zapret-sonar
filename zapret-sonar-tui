@@ -239,7 +239,7 @@ action_update() {
 
 action_upgrade() {
     printf '\n%sОбновление движка zapret с GitHub%s\n' "$C_ACC" "$C_OFF"
-    printf 'Будет загружен новый бинарник nfqws (и ip2net, mdig при наличии),\n'
+    printf 'Будет загружено новое дерево zapret2 (nfqws2, ip2net, mdig, lua/),\n'
     printf 'проверен sha256 и заменён с перезапуском сервиса.\n\n'
     printf 'Продолжить? [y/N] '
     local a; read -r a
@@ -308,7 +308,7 @@ main_menu() {
             'Фильтр по IP-адресам')                      action_ipset ;;
             'Обновить стратегии Flowseal')     action_update ;;
             'Откатить стратегии Flowseal')     action_rollback ;;
-            'Обновить движок zapret')          action_upgrade ;;
+            'Обновить движок zapret2')          action_upgrade ;;
             'Обновить zapret-sonar')           action_self_update ;;
             'Запуск, остановка, автозапуск')             action_service ;;
             'Выход'|'')                                  break ;;

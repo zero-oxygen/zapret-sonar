@@ -15,7 +15,7 @@ make_tree() {
     printf 'format=1\nversion=%s\n' "$version" > "$root/RELEASE"
     printf '#!/usr/bin/env bash\nZF_VERSION="%s"\nprintf "zapret-sonar %%s\\n" "$ZF_VERSION"\n' "$version" > "$root/zapret-sonar"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$root/zapret-sonar-tui"
-    for file in translate zconfig health flowseal self-update; do printf '#!/usr/bin/env bash\n' > "$root/lib/$file.sh"; done
+    for file in translate zconfig health flowseal self-update migrate; do printf '#!/usr/bin/env bash\n' > "$root/lib/$file.sh"; done
     chmod +x "$root/zapret-sonar" "$root/zapret-sonar-tui"
     tar -czf "$TEST_DIR/zapret-sonar-v$version.tar.gz" -C "$TEST_DIR" "zapret-sonar-v$version"
 }

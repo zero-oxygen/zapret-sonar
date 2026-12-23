@@ -17,14 +17,14 @@ mkdir -p "$BIN_DEST" "$ZF_RUNTIME_DIR"
 source "$PROJECT_DIR/install.sh"
 
 make_zapret_archive() {
-    local root="$TEST_DIR/source/zapret-v99/binaries/linux-x86_64" name
+    local root="$TEST_DIR/source/zapret2-v99/binaries/linux-x86_64" name
     rm -rf "$TEST_DIR/source"
     mkdir -p "$root"
-    for name in nfqws ip2net mdig; do
+    for name in nfqws2 ip2net mdig; do
         printf '%s\n' "$name" > "$root/$name"
     done
-    tar -czf "$TEST_DIR/zapret.tar.gz" -C "$TEST_DIR/source" zapret-v99
-    ( cd "$TEST_DIR/source" && sha256sum zapret-v99/binaries/linux-x86_64/{nfqws,ip2net,mdig} ) > "$TEST_DIR/sha256sum.txt"
+    tar -czf "$TEST_DIR/zapret.tar.gz" -C "$TEST_DIR/source" zapret2-v99
+    ( cd "$TEST_DIR/source" && sha256sum zapret2-v99/binaries/linux-x86_64/{nfqws2,ip2net,mdig} ) > "$TEST_DIR/sha256sum.txt"
 }
 
 curl() {
@@ -39,15 +39,15 @@ curl() {
 # shellcheck disable=SC2034
 ZAPRET_VER=v99
 make_zapret_archive
-printf 'tampered\n' >> "$TEST_DIR/source/zapret-v99/binaries/linux-x86_64/nfqws"
-tar -czf "$TEST_DIR/zapret.tar.gz" -C "$TEST_DIR/source" zapret-v99
+printf 'tampered\n' >> "$TEST_DIR/source/zapret2-v99/binaries/linux-x86_64/nfqws2"
+tar -czf "$TEST_DIR/zapret.tar.gz" -C "$TEST_DIR/source" zapret2-v99
 STAGING="$TEST_DIR/staging-bad-hash"
 mkdir -p "$STAGING"
 if ( fetch_zapret linux-x86_64 ) >/dev/null 2>&1; then
     printf 'FAIL: damaged binary passed checksum validation\n' >&2
     exit 1
 fi
-printf 'PASS: damaged zapret binary is rejected\n'
+printf 'PASS: damaged zapret2 binary is rejected\n'
 
 make_zapret_archive
 grep -v '/mdig$' "$TEST_DIR/sha256sum.txt" > "$TEST_DIR/sums.tmp"
@@ -64,9 +64,11 @@ make_flowseal_archive() {
     local variant="$1"
     rm -rf "$TEST_DIR/flowseal-source"
     mkdir -p "$TEST_DIR/flowseal-source"
-    printf '@echo off\n"%%BIN%%winws.exe" --wf-tcp=443\n' > "$TEST_DIR/flowseal-source/general.bat"
+    printf '@echo off\n"%%BIN%%winws2.exe" --wf-tcp-out=443\n' > "$TEST_DIR/flowseal-source/general.bat"
     [[ "$variant" == no-bin ]] || mkdir -p "$TEST_DIR/flowseal-source/bin"
     [[ "$variant" == no-lists ]] || mkdir -p "$TEST_DIR/flowseal-source/lists"
+    [[ "$variant" == no-lua ]] || mkdir -p "$TEST_DIR/flowseal-source/lua"
+    [[ "$variant" == no-lua ]] || : > "$TEST_DIR/flowseal-source/lua/blobs.lua"
     tar -czf "$TEST_DIR/flowseal.tar.gz" -C "$TEST_DIR" flowseal-source
 }
 curl() {
@@ -76,7 +78,7 @@ curl() {
     done
     cp "$TEST_DIR/flowseal.tar.gz" "$out"
 }
-for variant in no-bin no-lists; do
+for variant in no-bin no-lists no-lua; do
     make_flowseal_archive "$variant"
     STAGING="$TEST_DIR/staging-$variant"
     mkdir -p "$STAGING"
@@ -212,7 +214,7 @@ fi
 
 owned_unit="$TEST_DIR/owned.service"
 foreign_unit="$TEST_DIR/foreign.service"
-printf 'ExecStart=%s/init.d/sysv/zapret start\nExecStop=%s/init.d/sysv/zapret stop\n' \
+printf 'ExecStart=%s/init.d/sysv/zapret2 start\nExecStop=%s/init.d/sysv/zapret2 stop\n' \
     "$ZF_ZAPRET_BASE" "$ZF_ZAPRET_BASE" > "$owned_unit"
 printf '# %s/init.d/sysv/zapret\nExecStart=/usr/bin/other-service\n' "$ZF_ZAPRET_BASE" > "$foreign_unit"
 _zf_unit_is_owned "$owned_unit"
@@ -221,8 +223,8 @@ ZF_SERVICE=zapret-test
 systemctl() {
     [[ "$1" == show && "$2" == "$ZF_SERVICE" && "$3" == -p ]] || return 1
     printf 'LoadState=loaded\nFragmentPath=/usr/lib/systemd/system/zapret-test.service\nDropInPaths=\n'
-    printf 'ExecStart={ path=%s/init.d/sysv/zapret ; argv[]=%s/init.d/sysv/zapret start ; }\n' "$ZF_ZAPRET_BASE" "$ZF_ZAPRET_BASE"
-    printf 'ExecStop={ path=%s/init.d/sysv/zapret ; argv[]=%s/init.d/sysv/zapret stop ; }\n' "$ZF_ZAPRET_BASE" "$ZF_ZAPRET_BASE"
+    printf 'ExecStart={ path=%s/init.d/sysv/zapret ; argv[]=%s/init.d/sysv/zapret2 start ; }\n' "$ZF_ZAPRET_BASE" "$ZF_ZAPRET_BASE"
+    printf 'ExecStop={ path=%s/init.d/sysv/zapret ; argv[]=%s/init.d/sysv/zapret2 stop ; }\n' "$ZF_ZAPRET_BASE" "$ZF_ZAPRET_BASE"
 }
 [[ "$(_zf_service_fragment_path)" == *'FragmentPath=/usr/lib/systemd/system/zapret-test.service'* ]]
 printf 'PASS: uninstall verifies firewall cleanup without deleting objects by name\n'

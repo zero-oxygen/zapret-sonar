@@ -13,7 +13,7 @@
 
 set -uo pipefail
 
-ZF_VERSION="1.4.1"
+ZF_VERSION="2.0.0"
 ZF_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 if [[ "${1:-}" == --install-root ]]; then
     [[ $# -ge 2 && -d "$2" && ! -L "$2" ]] || { printf 'ошибка: некорректный install root\n' >&2; exit 1; }
@@ -43,6 +43,7 @@ source "$ZF_DIR/lib/zconfig.sh"
 source "$ZF_DIR/lib/health.sh"
 source "$ZF_DIR/lib/flowseal.sh"
 source "$ZF_DIR/lib/self-update.sh"
+source "$ZF_DIR/lib/migrate.sh"
 
 ZF_FLOWSEAL_CURRENT="${ZF_FLOWSEAL_CURRENT:-$ZF_ZAPRET_BASE/flowseal-current}"
 if [[ -d "$ZF_FLOWSEAL_CURRENT" ]]; then
@@ -54,7 +55,7 @@ else
     ZF_BIN_DIR="${ZF_BIN_DIR:-$ZF_ZAPRET_BASE/flowseal-bin}"
     ZF_LISTS_DIR="${ZF_LISTS_DIR:-$ZF_ZAPRET_BASE/flowseal-lists}"
 fi
-ZF_NFQWS="${ZF_NFQWS:-$ZF_ZAPRET_BASE/nfq/nfqws}"
+ZF_NFQWS="${ZF_NFQWS:-$ZF_ZAPRET_BASE/nfq2/nfqws2}"
 ZF_SERVICE="${ZF_SERVICE:-zapret}"
 ZF_BIN_DEST="${ZF_BIN_DEST:-/usr/local/bin}"
 
@@ -84,8 +85,8 @@ zf_resolve_strategy() {
 
 zf_validate_flowseal_tree() {
     local tree="$1" strategy file missing
-    local strategies="$tree/strategies" bin="$tree/bin" lists="$tree/lists"
-    [[ -d "$strategies" && -d "$bin" && -d "$lists" ]] || return 1
+    local strategies="$tree/strategies" bin="$tree/bin" lists="$tree/lists" lua="$tree/lua"
+    [[ -d "$strategies" && -d "$bin" && -d "$lists" && -d "$lua" ]] || return 1
     while IFS= read -r strategy; do
         [[ -n "$strategy" ]] || continue
         zf_translate "$strategies/$strategy" "$bin" "$lists" off >/dev/null 2>&1 || return 1
@@ -400,7 +401,7 @@ _zf_do_update_check() {
     [[ -f "$(_zf_flowseal_ver_file)" ]] && fs_local=$(tr -d '[:space:]' < "$(_zf_flowseal_ver_file)" 2>/dev/null)
     fs_local="${fs_local#v}"
     ( _zf_github_latest_tag "Flowseal/zapret-discord-youtube" > "$fs_result" ) & fs_pid=$!
-    ( _zf_github_latest_tag "bol-van/zapret" > "$zap_result" ) & zap_pid=$!
+    ( _zf_github_latest_tag "bol-van/zapret2" > "$zap_result" ) & zap_pid=$!
     ( _zf_github_latest_tag "$ZF_SELF_REPO" > "$sonar_result" ) & sonar_pid=$!
     wait "$fs_pid" || state="error"
     wait "$zap_pid" || state="error"
@@ -412,7 +413,7 @@ _zf_do_update_check() {
     fs_remote="${fs_remote#v}"
     sonar_remote="${sonar_remote#v}"
 
-    zap_local=$(_zf_nfqws_version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+    zap_local=$(_zf_nfqws_version 2>/dev/null | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -1)
     [[ -n "$fs_remote" && -n "$zap_remote" && -n "$sonar_remote" ]] || state="error"
 
     local now tmp; now=$(date +%s)
@@ -457,7 +458,7 @@ _zf_update_status() {
     [[ -f "$(_zf_flowseal_ver_file)" ]] && fs_local=$(tr -d '[:space:]' < "$(_zf_flowseal_ver_file)" 2>/dev/null)
     fs_local="${fs_local#v}"
     fs_remote=$(printf '%s' "$cached" | grep '^flowseal_remote=' | cut -d= -f2)
-    zap_local=$(_zf_nfqws_version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+    zap_local=$(_zf_nfqws_version 2>/dev/null | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -1)
     zap_remote=$(printf '%s' "$cached" | grep '^zapret_remote=' | cut -d= -f2)
     sonar_remote=$(printf '%s' "$cached" | grep '^sonar_remote=' | cut -d= -f2)
 
@@ -690,7 +691,7 @@ cmd_status() {
     # проект (zapret-ng, zapret2), и общий счётчик вводил бы в заблуждение —
     # «1 процесс» при выключенном своём сервисе.
     nf_own=$(pgrep -c -f "^$ZF_NFQWS " 2>/dev/null || true)
-    nf_all=$(pgrep -c -x nfqws 2>/dev/null || true)
+    nf_all=$(pgrep -c -x nfqws2 2>/dev/null || true)
     nf_own="${nf_own:-0}"; nf_all="${nf_all:-0}"
 
     printf 'сервис %s : %s\n' "$ZF_SERVICE" "${st:-неизвестно}"
@@ -701,9 +702,9 @@ cmd_status() {
     local fs_ver=""; [[ -f "$(_zf_flowseal_ver_file)" ]] && fs_ver=$(cat "$(_zf_flowseal_ver_file)" 2>/dev/null)
     printf 'flowseal   : %s\n' "${fs_ver:-неизвестно}"
     if (( nf_all > nf_own )); then
-        printf 'nfqws      : %s наш, %s чужих (другой проект обхода)\n' "$nf_own" "$((nf_all - nf_own))"
+        printf 'nfqws2     : %s наш, %s чужих (другой проект обхода)\n' "$nf_own" "$((nf_all - nf_own))"
     else
-        printf 'nfqws      : %s процесс(ов)\n' "$nf_own"
+        printf 'nfqws2     : %s процесс(ов)\n' "$nf_own"
     fi
     printf '\nОкружение:\n'
     zf_preflight
@@ -768,7 +769,7 @@ cmd_doctor() {
     if [[ "$st" == active ]]; then printf 'OK (%s)\n' "$st"; else printf 'FAIL (%s)\n' "${st:-unknown}"; failed=1; fi
     printf 'Конфиг: '
     if [[ -r "$ZF_ZAPRET_CONFIG" ]] && bash -n "$ZF_ZAPRET_CONFIG" 2>/dev/null; then printf 'OK\n'; else printf 'FAIL\n'; failed=1; fi
-    printf 'nfqws: '
+    printf 'nfqws2: '
     if [[ -x "$ZF_NFQWS" ]]; then printf 'OK (%s)\n' "$(_zf_nfqws_version)"; else printf 'FAIL (%s)\n' "$ZF_NFQWS"; failed=1; fi
     printf 'Стратегии: '
     strategy=$(zf_list_strategies 2>/dev/null | wc -l)
@@ -814,7 +815,7 @@ cmd_doctor() {
                     || ! prenat=$(nft list chain inet "$table" prenat 2>/dev/null); then
                     printf 'FAIL (не удалось прочитать nftables rules)\n'; failed=1
                 else
-                    expected='queue([^[:digit:]]|[[:space:]])*to[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
+                    expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
                     local post_tcp post_udp pre_tcp pre_udp
                     post_tcp=$(grep -Ec "tcp .*${expected}" <<< "$postnat" || true)
                     post_udp=$(grep -Ec "udp .*${expected}" <<< "$postnat" || true)
@@ -912,13 +913,14 @@ cmd_describe() {
     printf 'порты TCP : %s\n' "${ZF_PORTS_TCP:-—}"
     printf 'порты UDP : %s\n\n' "${ZF_PORTS_UDP:-—}"
 
-    # Методы desync — главное отличие стратегий друг от друга.
+    # Методы lua-desync и blob-фейки — главное отличие стратегий друг от друга.
     printf 'методы    : %s\n' \
-        "$(printf '%s' "$ZF_OPT" | grep -oE -- '--dpi-desync=[a-z,]+' | sed 's/--dpi-desync=//' | sort -u | paste -sd' ' -)"
+        "$(printf '%s' "$ZF_OPT" | grep -oE -- '--lua-desync=[a-z_]+' | sed 's/--lua-desync=//' | sort -u | paste -sd' ' -)"
     printf 'фейки     : %s\n' \
-        "$(printf '%s' "$ZF_OPT" | grep -oE -- '--dpi-desync-fake-[a-z]+' | sed 's/--dpi-desync-fake-//' | sort -u | paste -sd' ' -)"
-    printf 'fooling   : %s\n' \
-        "$(printf '%s' "$ZF_OPT" | grep -oE -- '--dpi-desync-fooling=[a-z,0-9]+' | sed 's/.*=//' | sort -u | paste -sd' ' -)"
+        "$(printf '%s' "$ZF_OPT" | grep -oE -- 'blob=[A-Za-z0-9_]+' | sed 's/blob=//' | sort -u | paste -sd' ' -)"
+    local profiles
+    profiles=$(printf '%s' "$ZF_OPT" | grep -o -- '--name=' | wc -l)
+    printf 'профилей  : %s\n' "$profiles"
     # ZF_OPT — одна длинная строка, поэтому считаем совпадения (grep -o | wc),
     # а не строки: `grep -c` перебивает `-o` и вернул бы 1.
     printf 'секций    : %s\n\n' \
@@ -926,9 +928,9 @@ cmd_describe() {
 
     # Проверка через сам nfqws: сразу видно, применима ли стратегия вообще.
     if zf_verify "$ZF_NFQWS" 2>/dev/null; then
-        printf 'nfqws --dry-run: принято\n'
+        printf 'nfqws2 --dry-run: принято\n'
     else
-        printf 'nfqws --dry-run: ОТВЕРГНУТО\n'
+        printf 'nfqws2 --dry-run: ОТВЕРГНУТО\n'
     fi
 
     local missing=0 f
@@ -1282,7 +1284,7 @@ cmd_update() {
             return 0
         fi
         if [[ "$latest" =~ ^[0-9]+([.][0-9]+)*$ ]] && ! zf_flowseal_version_supported "$latest"; then
-            die "Flowseal $latest несовместим с zapret-sonar $ZF_VERSION (поддерживается Flowseal $ZF_FLOWSEAL_SUPPORTED_MAJOR.x, новый ряд требует zapret2); обновление отменено, текущий набор не тронут"
+            die "Flowseal $latest несовместим с zapret-sonar $ZF_VERSION: поддерживается Flowseal $ZF_FLOWSEAL_SUPPORTED_MAJOR.x (текущий backend); обновление отменено, текущий набор не тронут"
         fi
     fi
 
@@ -1317,7 +1319,7 @@ cmd_update() {
     local src_major
     src_major=$(zf_flowseal_tree_major "$src_dir" || true)
     if [[ -n "$src_major" && "$src_major" != "$ZF_FLOWSEAL_SUPPORTED_MAJOR" ]]; then
-        die "набор Flowseal поколения $src_major (winws2/Lua) несовместим с zapret-sonar $ZF_VERSION (поддерживается поколение $ZF_FLOWSEAL_SUPPORTED_MAJOR, нужен zapret2); обновление отменено"
+        die "набор Flowseal поколения $src_major (winws2/Lua) несовместим с zapret-sonar $ZF_VERSION (поддерживается поколение $ZF_FLOWSEAL_SUPPORTED_MAJOR); обновление отменено"
     fi
 
     printf 'Подготовка нового набора Flowseal в staging...\n'
@@ -1548,6 +1550,18 @@ cmd_rollback() {
     printf 'Flowseal переключён: %s -> %s\n' "${old_version:-неизвестно}" "$new_version"
 }
 
+cmd_migrate() {
+    if ! zf_migrate_pending; then
+        printf 'миграция не требуется: движок zapret2 уже установлен\n'
+        return 0
+    fi
+    if ! need_root; then
+        _zf_sudo_self _migrate
+        return $?
+    fi
+    zf_do_migrate
+}
+
 cmd_self_update() {
     local force=0 requested="" arg
     while (( $# )); do
@@ -1560,6 +1574,16 @@ cmd_self_update() {
     done
     [[ -L "$ZF_INSTALL_ROOT/current" && -d "$ZF_INSTALL_ROOT/releases" ]] \
         || die "self-update доступен после установки v1.3.0 через install.sh"
+    if zf_migrate_pending; then
+        # Код 2.x уже активен, движок остался zapret v1 (self-update из 1.4.1).
+        # Та же кнопка/команда доводит установку до конца.
+        if ! need_root; then
+            _zf_sudo_self _migrate
+            return $?
+        fi
+        zf_do_migrate
+        return $?
+    fi
     if ! need_root; then
         local -a args=(_self_update)
         (( force )) && args+=(--force)
@@ -1654,28 +1678,29 @@ cmd_self_update() {
     printf 'zapret-sonar обновлён: %s -> %s\n' "$ZF_VERSION" "$version"
 }
 
-# --- Обновление движка zapret (nfqws, ip2net, mdig) --------------------------
-# Скачивает релиз zapret от bol-van с GitHub, проверяет sha256 бинарников,
-# заменяет nfqws/ip2net/mdig и перезапускает сервис.
+# --- Обновление движка zapret2 (nfqws2, ip2net, mdig, lua/init/common) -------
+# Скачивает релиз bol-van/zapret2 с GitHub, проверяет sha256 бинарников,
+# заменяет дерево движка (бинарники, lua/, init.d/, common/ и т.д.) с бэкапом
+# и перезапускает сервис.
 cmd_upgrade() {
     local force=0 arg
     for arg in "$@"; do
         case "$arg" in --force) force=1 ;; *) die "upgrade: неизвестный ключ $arg" ;; esac
     done
 
-    [[ -x "$ZF_NFQWS" ]] || die "nfqws не найден: $ZF_NFQWS"
+    [[ -x "$ZF_NFQWS" ]] || die "nfqws2 не найден: $ZF_NFQWS"
     local cur; cur=$(_zf_nfqws_version)
-    printf 'zapret: установлена %s\n' "$cur"
+    printf 'zapret2: установлена %s\n' "$cur"
 
     printf 'Проверка GitHub...\n'
-    local latest; latest=$(_zf_github_latest_tag "bol-van/zapret")
-    [[ -n "$latest" ]] || die "не удалось получить версию zapret с GitHub"
+    local latest; latest=$(_zf_github_latest_tag "bol-van/zapret2")
+    [[ -n "$latest" ]] || die "не удалось получить версию zapret2 с GitHub"
     printf '  последняя: %s\n' "$latest"
 
-    # Извлекаем версию из вывода nfqws --version (например, "github version v72.13 (hash)").
+    # Извлекаем версию из вывода nfqws2 --version (например, "github version v1.0.9 (hash)").
     # Сравниваем через sort -V: если latest не новее cur — уже актуально.
     local cur_num latest_num
-    cur_num=$(printf '%s' "$cur" | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+    cur_num=$(printf '%s' "$cur" | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -1)
     latest_num="$latest"
     if (( force == 0 )) && [[ -n "$cur_num" ]]; then
         if [[ "$(printf '%s\n%s\n' "$latest_num" "$cur_num" | sort -V | tail -1)" == "$cur_num" ]]; then
@@ -1705,37 +1730,35 @@ cmd_do_upgrade() {
     # shellcheck disable=SC2064
     trap "rm -rf '$tmp_dir'" EXIT
 
-    url="https://github.com/bol-van/zapret/releases/download/$latest/zapret-$latest.tar.gz"
-    sums="https://github.com/bol-van/zapret/releases/download/$latest/sha256sum.txt"
+    url="https://github.com/bol-van/zapret2/releases/download/$latest/zapret2-$latest.tar.gz"
+    sums="https://github.com/bol-van/zapret2/releases/download/$latest/sha256sum.txt"
 
-    printf 'Скачивание zapret %s (%s)...\n' "$latest" "$arch"
-    if ! curl -fsSL --retry 2 -o "$tmp_dir/zapret.tar.gz" "$url"; then
-        die "не скачался zapret"
+    printf 'Скачивание zapret2 %s (%s)...\n' "$latest" "$arch"
+    if ! curl -fsSL --retry 2 -o "$tmp_dir/zapret2.tar.gz" "$url"; then
+        die "не скачался zapret2"
     fi
     if ! curl -fsSL --retry 2 -o "$tmp_dir/sha256sum.txt" "$sums"; then
         die "не скачался sha256sum.txt"
     fi
 
-    tar -xzf "$tmp_dir/zapret.tar.gz" -C "$tmp_dir" || die "архив zapret не распаковался"
-    local root="$tmp_dir/zapret-$latest"
-    [[ -d "$root" ]] || die "в архиве нет каталога zapret-$latest"
+    tar -xzf "$tmp_dir/zapret2.tar.gz" -C "$tmp_dir" || die "архив zapret2 не распаковался"
+    local root="$tmp_dir/zapret2-$latest"
+    [[ -d "$root" ]] || die "в архиве нет каталога zapret2-$latest"
 
     printf 'Проверка целостности (sha256)...\n'
     ( cd "$tmp_dir" && sha256sum -c --ignore-missing --quiet sha256sum.txt 2>/dev/null ) \
         || die "sha256 не совпал — бинарники повреждены или подменены"
-    grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret-${latest}/binaries/${arch}/nfqws$" "$tmp_dir/sha256sum.txt" \
-        || die "в sha256sum.txt нет записи для $arch/nfqws — целостность не подтверждена"
+    grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret2-${latest}/binaries/${arch}/nfqws2$" "$tmp_dir/sha256sum.txt" \
+        || die "в sha256sum.txt нет записи для $arch/nfqws2 — целостность не подтверждена"
     printf '  sha256 подтверждён\n'
 
     local binary name
-    for name in nfqws ip2net mdig; do
+    for name in nfqws2 ip2net mdig; do
         binary="$root/binaries/$arch/$name"
         [[ -f "$binary" ]] || die "в релизе нет бинарника для $arch/$name"
-        grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret-${latest}/binaries/${arch}/${name}$" "$tmp_dir/sha256sum.txt" \
+        grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret2-${latest}/binaries/${arch}/${name}$" "$tmp_dir/sha256sum.txt" \
             || die "в sha256sum.txt нет записи для $arch/$name — целостность не подтверждена"
     done
-
-    local nfqws_bin="$root/binaries/$arch/nfqws"
 
     local service_was_active=0 service_state
     service_state=$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)
@@ -1744,11 +1767,34 @@ cmd_do_upgrade() {
         inactive|failed|unknown|'') ;;
         *) die "сервис находится в переходном состоянии: $service_state; повторите позже" ;;
     esac
+
+    # Список того, чем владеет дистрибутив zapret2 в ZAPRET_BASE. Всё
+    # остальное (config, flowseal-*, zapret-sonar, служебные маркеры) не
+    # трогаем.
+    local -a engine_items=(binaries blockcheck2.d blockcheck2.sh common config.default
+        docs files init.d install_bin.sh install_easy.sh install_prereq.sh
+        ip2net ipset lua Makefile mdig nfq2 uninstall_easy.sh)
+    local -a had_items=() item
+    for item in "${engine_items[@]}"; do
+        [[ -e "$ZF_ZAPRET_BASE/$item" ]] && had_items+=("$item")
+    done
+
+    local bak_dir="$ZF_ZAPRET_BASE/.bak"
+    mkdir -p "$bak_dir" || die "не удалось создать каталог отката"
+    rm -f "$bak_dir/engine.tgz"
+    ( cd "$ZF_ZAPRET_BASE" && tar -czf "$bak_dir/engine.tgz" "${had_items[@]}" ) \
+        || die "не удалось сохранить дерево движка для отката"
+
     _zf_restore_engine() {
         local restore_ok=1
-        install -Dm755 "$bak_dir/nfqws.old" "$ZF_NFQWS" || restore_ok=0
-        install -Dm755 "$bak_dir/ip2net.old" "$ZF_ZAPRET_BASE/ip2net/ip2net" || restore_ok=0
-        install -Dm755 "$bak_dir/mdig.old" "$ZF_ZAPRET_BASE/mdig/mdig" || restore_ok=0
+        ( cd "$ZF_ZAPRET_BASE" && tar -xzf "$bak_dir/engine.tgz" ) || restore_ok=0
+        # Убрать элементы, которых до обновления не было.
+        local it
+        for it in "${engine_items[@]}"; do
+            [[ " ${had_items[*]} " == *" $it "* ]] && continue
+            rm -rf "${ZF_ZAPRET_BASE:?}/$it" || restore_ok=0
+        done
+        zf_write_udp_conntrack_hook >/dev/null 2>&1 || restore_ok=0
         if (( service_was_active )); then
             systemctl start "$ZF_SERVICE" 2>/dev/null || restore_ok=0
         else
@@ -1757,15 +1803,8 @@ cmd_do_upgrade() {
         (( restore_ok ))
     }
 
-    printf 'Обновление бинарников в %s...\n' "$ZF_ZAPRET_BASE"
+    printf 'Обновление движка в %s...\n' "$ZF_ZAPRET_BASE"
     local old_ver; old_ver=$(_zf_nfqws_version)
-
-    # Бэкап старых бинарников: если новый не запустится — можно откатить.
-    local bak_dir="$ZF_ZAPRET_BASE/.bak"
-    mkdir -p "$bak_dir" || die "не удалось создать каталог отката"
-    cp -a "$ZF_NFQWS" "$bak_dir/nfqws.old" || die "не удалось сохранить nfqws для отката"
-    cp -a "$ZF_ZAPRET_BASE/ip2net/ip2net" "$bak_dir/ip2net.old" || die "не удалось сохранить ip2net для отката"
-    cp -a "$ZF_ZAPRET_BASE/mdig/mdig" "$bak_dir/mdig.old" || die "не удалось сохранить mdig для отката"
 
     _zf_upgrade_interrupted() {
         trap - INT TERM HUP
@@ -1778,31 +1817,35 @@ cmd_do_upgrade() {
         systemctl stop "$ZF_SERVICE" 2>/dev/null || die "не удалось остановить сервис"
     fi
 
-    if ! install -Dm755 "$nfqws_bin" "$ZF_NFQWS" \
+    if ! cp -a "$root/." "$ZF_ZAPRET_BASE/" \
+        || ! install -Dm755 "$root/binaries/$arch/nfqws2" "$ZF_NFQWS" \
         || ! install -Dm755 "$root/binaries/$arch/ip2net" "$ZF_ZAPRET_BASE/ip2net/ip2net" \
         || ! install -Dm755 "$root/binaries/$arch/mdig" "$ZF_ZAPRET_BASE/mdig/mdig"; then
-        _zf_restore_engine || die "не удалось установить новые бинарники, откат также завершился ошибкой"
-        die "не удалось установить новые бинарники; старые бинарники и сервис восстановлены"
+        _zf_restore_engine || die "не удалось установить новое дерево движка, откат также завершился ошибкой"
+        die "не удалось установить новое дерево движка; прежнее дерево и сервис восстановлены"
     fi
 
-    printf '  проверяю новый nfqws...\n'
+    printf '  проверяю новый nfqws2...\n'
     if ! "$ZF_NFQWS" --version >/dev/null 2>&1; then
-        printf '  новый nfqws не запускается — откат к старым бинарникам\n'
-        _zf_restore_engine || die "новый nfqws не запускается, откат также завершился ошибкой"
-        die "новый nfqws не запускается; старые бинарники и состояние сервиса восстановлены"
+        printf '  новый nfqws2 не запускается — откат\n'
+        _zf_restore_engine || die "новый nfqws2 не запускается, откат также завершился ошибкой"
+        die "новый nfqws2 не запускается; прежнее дерево и состояние сервиса восстановлены"
+    fi
+    if ! zf_write_udp_conntrack_hook >/dev/null 2>&1; then
+        printf '  ПРЕДУПРЕЖДЕНИЕ: не удалось перезаписать UDP conntrack hook\n' >&2
     fi
     if (( service_was_active )); then
         printf '  запускаю сервис...\n'
         if ! systemctl start "$ZF_SERVICE" 2>/dev/null; then
-            printf '  сервис не поднялся — откат к старым бинарникам\n'
-            _zf_restore_engine || die "сервис не поднялся с новым nfqws, откат также завершился ошибкой"
-            die "сервис не поднялся с новым nfqws; старые бинарники и сервис восстановлены"
+            printf '  сервис не поднялся — откат\n'
+            _zf_restore_engine || die "сервис не поднялся с новым nfqws2, откат также завершился ошибкой"
+            die "сервис не поднялся с новым nfqws2; прежнее дерево и сервис восстановлены"
         fi
     fi
     trap - INT TERM HUP
 
     _zf_invalidate_update_caches
-    printf '\nzapret обновлён: %s -> %s\n' "$old_ver" "$(_zf_nfqws_version)"
+    printf '\nzapret2 обновлён: %s -> %s\n' "$old_ver" "$(_zf_nfqws_version)"
 }
 
 # --- Firewall ownership and uninstall -----------------------------------------
@@ -1845,7 +1888,7 @@ _zf_nft_table_is_owned() {
     grep -Eq '^[[:space:]]*chain postnat \{' <<< "$rules" || return 1
     grep -Eq '^[[:space:]]*chain prenat \{' <<< "$rules" || return 1
     grep -Eq '^[[:space:]]*chain predefrag_nfqws \{' <<< "$rules" || return 1
-    expected='queue([^[:digit:]]|[[:space:]])*to[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
+    expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
     post_tcp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
                     /^[[:space:]]*chain / { in_chain=0 }
                     in_chain && /^[[:space:]]*tcp / { print }' <<< "$rules" | grep -Ec "$expected" || true)
@@ -1866,7 +1909,10 @@ _zf_nft_table_is_owned() {
             chain:dnat_output|chain:dnat_pre|chain:forward|chain:input|\
             chain:flow_offload|chain:localnet_protect|chain:postrouting|\
             chain:postrouting_hook|chain:postnat|chain:postnat_hook|\
-            chain:prerouting|chain:prenat|chain:predefrag|chain:predefrag_nfqws) ;;
+            chain:prerouting|chain:prenat|chain:predefrag|chain:predefrag_nfqws|\
+            chain:forward_hook|chain:prerouting_hook|chain:prenat_hook|\
+            chain:flow_offload_zapret|chain:flow_offload_always|\
+            chain:ruletest) ;;
             *) return 1 ;;
         esac
     done < <(awk '$1 ~ /^(set|map|flowtable|chain)$/ { print $1, $2 }' <<< "$rules")
@@ -1945,8 +1991,8 @@ _zf_installed_nfqws_running() {
 _zf_unit_is_owned() {
     local unit="$1"
     [[ -f "$unit" && ! -L "$unit" ]] || return 1
-    grep -Fxq "ExecStart=$ZF_ZAPRET_BASE/init.d/sysv/zapret start" "$unit" 2>/dev/null \
-        && grep -Fxq "ExecStop=$ZF_ZAPRET_BASE/init.d/sysv/zapret stop" "$unit" 2>/dev/null
+    grep -Fxq "ExecStart=$ZF_ZAPRET_BASE/init.d/sysv/zapret2 start" "$unit" 2>/dev/null \
+        && grep -Fxq "ExecStop=$ZF_ZAPRET_BASE/init.d/sysv/zapret2 stop" "$unit" 2>/dev/null
 }
 
 _zf_service_fragment_path() {
@@ -1990,7 +2036,7 @@ cmd_uninstall() {
     case "$ZF_ZAPRET_BASE" in
         ''|/) die "отказываюсь удалять корень или пустой путь: [$ZF_ZAPRET_BASE]" ;;
     esac
-    [[ -f "$ZF_ZAPRET_BASE/nfq/nfqws" ]] || die "в $ZF_ZAPRET_BASE нет nfqws — это не наш каталог"
+    [[ -f "$ZF_ZAPRET_BASE/nfq2/nfqws2" ]] || die "в $ZF_ZAPRET_BASE нет nfqws2 — это не наш каталог"
     if [[ -e "$unit" || -L "$unit" ]]; then
         _zf_unit_is_owned "$unit" || die "юнит $unit принадлежит другому проекту"
     fi
@@ -2015,9 +2061,9 @@ cmd_uninstall() {
         [[ "$(grep -c '^ExecStart=' <<< "$systemd_show")" == 1 && \
            "$(grep -c '^ExecStop=' <<< "$systemd_show")" == 1 ]] \
             || die "у сервиса $ZF_SERVICE несколько команд запуска/остановки"
-        [[ "$exec_start" == *"$ZF_ZAPRET_BASE/init.d/sysv/zapret start"* ]] \
+        [[ "$exec_start" == *"$ZF_ZAPRET_BASE/init.d/sysv/zapret2 start"* ]] \
             || die "ExecStart сервиса $ZF_SERVICE принадлежит другому проекту"
-        [[ "$exec_stop" == *"$ZF_ZAPRET_BASE/init.d/sysv/zapret stop"* ]] \
+        [[ "$exec_stop" == *"$ZF_ZAPRET_BASE/init.d/sysv/zapret2 stop"* ]] \
             || die "ExecStop сервиса $ZF_SERVICE принадлежит другому проекту"
     fi
     [[ "$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)" == active ]] && was_active=1
@@ -2147,25 +2193,26 @@ cmd_help() {
         export-diagnostic) printf 'Сформировать безопасный JSON для отчёта об ошибке.\n  --output <файл> — записать атомарно с правами 0600\n' ;;
         snapshots) printf 'Показать доступные snapshots Flowseal.\n  --json — машинно-читаемый результат\n' ;;
         rollback)  printf 'Переключить Flowseal на предыдущий или указанный snapshot.\n' ;;
-        self-update) printf 'Обновить сам zapret-sonar из проверенного release asset.\n  --force — переустановить ту же версию\n  --version <версия> — установить конкретную версию\n' ;;
+        self-update) printf 'Обновить сам zapret-sonar из проверенного release asset; если движок ещё zapret v1 — завершить миграцию.\n  --force — переустановить ту же версию\n  --version <версия> — установить конкретную версию\n' ;;
+        migrate)    printf 'Перевести существующую установку zapret v1 на zapret2 и Flowseal 2.x (с бэкапом и откатом).\n' ;;
         try)       printf 'Перебрать все стратегии, показать рабочие.\n  --keep — оставить первую заработавшую\n' ;;
         baseline)  printf 'Что заблокировано БЕЗ обхода (сервис останавливается на время замера).\n' ;;
         update)    printf 'Обновить стратегии, списки и .bin из GitHub Flowseal.\n  --force — обновить даже если версия та же\n' ;;
-        upgrade)   printf 'Обновить движок zapret (nfqws, ip2net, mdig) с sha256.\n  --force — обновить даже если версия та же\n' ;;
+        upgrade)   printf 'Обновить движок zapret2 (nfqws2, ip2net, mdig) с sha256.\n  --force — обновить даже если версия та же\n' ;;
         uninstall) printf 'Полностью удалить zapret-sonar (сервис, юнит, файлы, симлинки).\n' ;;
         gamefilter) printf 'Обход для игр (порты >1023).\n  Режимы: off|tcp|udp|both\n' ;;
         ipset)     printf 'Фильтр по IP из ipset-all.txt.\n  Режимы: none|any|loaded\n  any ломает доступ к обычным сайтам\n' ;;
         site)      printf 'Управление списком list-general-user.txt.\n  site <домен> — добавить\n  site --list — показать\n  site --remove <домен> — удалить\n  Поддомены учитываются автоматически.\n' ;;
         start|stop|restart|enable|disable) printf 'Управление сервисом zapret.\n  enable/disable — автозапуск.\n' ;;
         log)       printf 'Логи сервиса (journalctl).\n  log — последние 50 строк\n  log -f — следить в реальном времени\n  log "1 hour ago" — за период\n' ;;
-        doctor)    printf 'Сводная диагностика сервиса, конфига, nfqws и стратегии. sudo дополнительно проверяет firewall interception.\n' ;;
+        doctor)    printf 'Сводная диагностика сервиса, конфига, nfqws2 и стратегии. sudo дополнительно проверяет firewall interception.\n' ;;
         *)         usage ;;
     esac
 }
 
 usage() {
     cat <<'EOF'
-zapret-sonar — стратегии Flowseal поверх zapret v1
+zapret-sonar — стратегии Flowseal поверх zapret2
 
   list                  список стратегий (* — применённая)
   use <стратегия>       применить (можно частью имени: use alt12)
@@ -2179,8 +2226,9 @@ zapret-sonar — стратегии Flowseal поверх zapret v1
                          (--keep — оставить первую заработавшую)
   baseline              что заблокировано БЕЗ обхода (сервис временно выключается)
   update [--force]      обновить стратегии, списки и .bin из GitHub Flowseal
-  upgrade [--force]     обновить движок zapret (nfqws, ip2net, mdig)
-  self-update           обновить сам zapret-sonar
+  upgrade [--force]     обновить движок zapret2 (nfqws2, ip2net, mdig)
+  self-update           обновить сам zapret-sonar (в т.ч. завершить миграцию)
+  migrate               перевести установку zapret v1 на zapret2
   uninstall             полностью удалить zapret-sonar (сервис, файлы, юнит)
   gamefilter [режим]    off|tcp|udp|both — обход для игр (порты >1023)
   ipset [режим]         none|any|loaded — фильтр по IP из ipset-all.txt
@@ -2220,8 +2268,20 @@ ZF_CMD="${1:-}"
 # --help для подкоманд: sonar try --help → справка по try
 if [[ "${2:-}" == "--help" || "${2:-}" == "-h" ]]; then
     case "$1" in
-        list|use|status|check|validate|export-diagnostic|snapshots|rollback|try|baseline|update|upgrade|self-update|uninstall|gamefilter|ipset|site|start|stop|restart|log|doctor)
+        list|use|status|check|validate|export-diagnostic|snapshots|rollback|try|baseline|update|upgrade|self-update|migrate|uninstall|gamefilter|ipset|site|start|stop|restart|log|doctor)
             cmd_help "$1"; exit 0 ;;
+    esac
+fi
+
+# «Код 2.x поверх движка zapret v1» (после self-update из 1.4.1): разрешаем
+# только справку, self-update (он же завершает миграцию) и migrate.
+if zf_migrate_pending 2>/dev/null; then
+    case "${1:-}" in
+        ''|-h|--help|help|-v|--version|migrate|_migrate|self-update|_self_update) ;;
+        \*)
+            printf 'обнаружена установка zapret v1 (прежний движок):\n' >&2
+            printf '  завершите миграцию: sudo sonar migrate (или повторите sudo sonar self-update)\n' >&2
+            exit 1 ;;
     esac
 fi
 
@@ -2239,6 +2299,7 @@ case "${1:-}" in
     update)     shift; cmd_update "$@" ;;
     upgrade)    shift; cmd_upgrade "$@" ;;
     self-update) shift; cmd_self_update "$@" ;;
+    migrate)    shift; cmd_migrate "$@" ;;
     uninstall)  shift; cmd_uninstall "$@" ;;
     gamefilter) shift; cmd_gamefilter "$@" ;;
     ipset)      shift; cmd_ipset "$@" ;;
@@ -2252,6 +2313,7 @@ case "${1:-}" in
     _update)    shift; cmd_update "$@" ;;
     _upgrade)   shift; cmd_do_upgrade "$@" ;;
     _self_update) shift; cmd_self_update "$@" ;;
+    _migrate)   shift; cmd_migrate "$@" ;;
     _rollback)  shift; cmd_rollback "$@" ;;
     _ipset_set) shift; cmd_ipset_set "$@" ;;
     _site_add)  shift; cmd_site_mutate add "$@" ;;

@@ -8,7 +8,7 @@ _sonar_completion() {
 
     if (( COMP_CWORD == 1 )); then
         # shellcheck disable=SC2207
-        COMPREPLY=( $(compgen -W "list use status check validate export-diagnostic snapshots rollback doctor try baseline update upgrade self-update uninstall gamefilter ipset site start stop restart enable disable log help --version --help --debug" -- "$cur") )
+        COMPREPLY=( $(compgen -W "list use status check validate export-diagnostic snapshots rollback doctor try baseline update upgrade self-update migrate uninstall gamefilter ipset site start stop restart enable disable log help --version --help --debug" -- "$cur") )
         return 0
     fi
 
@@ -60,7 +60,7 @@ _sonar_completion() {
 
     if [[ "${COMP_WORDS[1]}" == "help" ]]; then
         # shellcheck disable=SC2207
-        COMPREPLY=( $(compgen -W "list use status check validate export-diagnostic snapshots rollback doctor try baseline update upgrade self-update uninstall gamefilter ipset site start stop restart enable disable log" -- "$cur") )
+        COMPREPLY=( $(compgen -W "list use status check validate export-diagnostic snapshots rollback doctor try baseline update upgrade self-update migrate uninstall gamefilter ipset site start stop restart enable disable log" -- "$cur") )
         return 0
     fi
 }

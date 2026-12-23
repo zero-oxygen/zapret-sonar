@@ -11,10 +11,10 @@ export ZF_ZAPRET_BASE="$TEST_DIR/private-install-path"
 export ZF_ZAPRET_CONFIG="$ZF_ZAPRET_BASE/config"
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 export ZF_UPDATE_CACHE_DIR="$TEST_DIR/cache"
-mkdir -p "$ZF_ZAPRET_BASE/nfq" "$ZF_ZAPRET_BASE/flowseal-current/strategies" \
+mkdir -p "$ZF_ZAPRET_BASE/nfq2" "$ZF_ZAPRET_BASE/flowseal-current/strategies" \
     "$ZF_ZAPRET_BASE/flowseal-current/bin" "$ZF_ZAPRET_BASE/flowseal-current/lists" "$ZF_RUNTIME_DIR"
-printf '#!/usr/bin/env bash\nprintf "github version v72.13 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq/nfqws"
-chmod +x "$ZF_ZAPRET_BASE/nfq/nfqws"
+printf '#!/usr/bin/env bash\nprintf "github version v1.0.9 (test)\\n"\n' > "$ZF_ZAPRET_BASE/nfq2/nfqws2"
+chmod +x "$ZF_ZAPRET_BASE/nfq2/nfqws2"
 printf '# zapret-sonar-strategy: SECRET-STRATEGY.bat\n# zapret-sonar-gamefilter: off\nSECRET_TOKEN=do-not-export\n' > "$ZF_ZAPRET_CONFIG"
 printf 'private.example\n' > "$ZF_ZAPRET_BASE/flowseal-current/lists/list-general-user.txt"
 

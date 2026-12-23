@@ -3,7 +3,7 @@
 # install.sh — установка zapret-sonar
 #
 # Ставит три вещи:
-#   1. zapret v1 (bol-van) в /opt/zapret — он делает firewall, systemd, демона;
+#   1. zapret2 (bol-van/zapret2) в /opt/zapret — он делает firewall, systemd, демона;
 #   2. versioned-набор стратегий, .bin-фейков и списков Flowseal в /opt/zapret;
 #   3. versioned runtime zapret-sonar в /opt/zapret и симлинки в /usr/local/bin.
 #
@@ -20,8 +20,8 @@
 
 set -euo pipefail
 
-ZAPRET_VER="${ZAPRET_VER:-v72.13}"
-FLOWSEAL_VER="${FLOWSEAL_VER:-1.10.4}"
+ZAPRET_VER="${ZAPRET_VER:-v1.0.9}"
+FLOWSEAL_VER="${FLOWSEAL_VER:-2.0.0}"
 
 ZAPRET_BASE="${ZAPRET_BASE:-/opt/zapret}"
 BIN_DEST="${BIN_DEST:-/usr/local/bin}"
@@ -138,7 +138,8 @@ detect_occupant() {
 unit_is_foreign() {
     local u="/etc/systemd/system/$SERVICE_NAME.service"
     [[ -f "$u" ]] || return 1
-    # Юнит zapret v1 запускает init.d/sysv/zapret. Всё остальное — чужое.
+    # Юнит zapret/zapret2 запускает init.d/sysv/zapret или zapret2. Всё
+    # остальное — чужое.
     grep -q 'init.d/sysv/zapret' "$u" && return 1
     return 0
 }
@@ -227,7 +228,7 @@ preflight() {
     [[ -d /run/systemd/system ]] || die "systemd не обнаружен — этот установщик рассчитан на systemd"
 
     local f
-    for f in zapret-sonar zapret-sonar-tui RELEASE lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh; do
+    for f in zapret-sonar zapret-sonar-tui RELEASE lib/translate.sh lib/zconfig.sh lib/health.sh lib/flowseal.sh lib/self-update.sh lib/migrate.sh; do
         [[ -f "$SRC_DIR/$f" ]] || die "рядом с install.sh нет $f"
     done
 
@@ -278,16 +279,16 @@ detect_arch() {
 # --- Скачивание --------------------------------------------------------------
 fetch_zapret() {
     local arch="$1" url sums
-    url="https://github.com/bol-van/zapret/releases/download/$ZAPRET_VER/zapret-$ZAPRET_VER.tar.gz"
-    sums="https://github.com/bol-van/zapret/releases/download/$ZAPRET_VER/sha256sum.txt"
+    url="https://github.com/bol-van/zapret2/releases/download/$ZAPRET_VER/zapret2-$ZAPRET_VER.tar.gz"
+    sums="https://github.com/bol-van/zapret2/releases/download/$ZAPRET_VER/sha256sum.txt"
 
-    log "Скачивание zapret $ZAPRET_VER ($arch)"
-    curl -fsSL --retry 2 -o "$STAGING/zapret.tar.gz" "$url" || die "не скачался zapret"
+    log "Скачивание zapret2 $ZAPRET_VER ($arch)"
+    curl -fsSL --retry 2 -o "$STAGING/zapret2.tar.gz" "$url" || die "не скачался zapret2"
     curl -fsSL --retry 2 -o "$STAGING/sha256sum.txt" "$sums" || die "не скачался sha256sum.txt"
 
-    tar -xzf "$STAGING/zapret.tar.gz" -C "$STAGING" || die "архив zapret не распаковался"
-    local root="$STAGING/zapret-$ZAPRET_VER"
-    [[ -d "$root" ]] || die "в архиве нет каталога zapret-$ZAPRET_VER"
+    tar -xzf "$STAGING/zapret2.tar.gz" -C "$STAGING" || die "архив zapret2 не распаковался"
+    local root="$STAGING/zapret2-$ZAPRET_VER"
+    [[ -d "$root" ]] || die "в архиве нет каталога zapret2-$ZAPRET_VER"
 
     # sha256sum.txt содержит хеши бинарников внутри архива (не самого архива),
     # пути в нём относительно распакованного каталога.
@@ -296,10 +297,10 @@ fetch_zapret() {
         || die "sha256 не совпал — скачанные бинарники повреждены или подменены"
 
     local binary name
-    for name in nfqws ip2net mdig; do
+    for name in nfqws2 ip2net mdig; do
         binary="$root/binaries/$arch/$name"
         [[ -f "$binary" ]] || die "в релизе нет бинарника для $arch/$name"
-        grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret-${ZAPRET_VER}/binaries/${arch}/${name}$" "$STAGING/sha256sum.txt" \
+        grep -Eq "^[[:xdigit:]]{64}[[:space:]]+\\*?zapret2-${ZAPRET_VER}/binaries/${arch}/${name}$" "$STAGING/sha256sum.txt" \
             || die "в sha256sum.txt нет записи для $arch/$name — целостность не подтверждена"
         info "$name $arch: sha256 подтверждён"
     done
@@ -324,6 +325,7 @@ fetch_flowseal() {
     root=$(find "$STAGING/fs" -maxdepth 2 -name 'general*.bat' -printf '%h\n' 2>/dev/null | head -1)
     [[ -n "$root" ]] || die "в архиве Flowseal не найдено стратегий general*.bat"
     [[ -d "$root/bin" && -d "$root/lists" ]] || die "в архиве Flowseal нет bin/ или lists/"
+    [[ -d "$root/lua" ]] || die "в архиве Flowseal нет lua/ — нужен набор поколения 2 (winws2/Lua)"
 
     # Поколение набора должно совпадать с поколением движка, который ставит
     # этот установщик: winws.exe + nfqws (1) или winws2.exe + nfqws2 (2).
@@ -347,19 +349,23 @@ install_zapret() {
         info "текущий config сохранён и будет возвращён"
     fi
 
-    log "Установка zapret в $ZAPRET_BASE"
+    log "Установка zapret2 в $ZAPRET_BASE"
     mkdir -p "$ZAPRET_BASE"
+    # zapret2 приходит на место zapret v1: убираем файлы, которых в zapret2
+    # нет, чтобы не осталось смеси двух поколений.
+    rm -rf "$ZAPRET_BASE/nfq" "$ZAPRET_BASE/tpws" "$ZAPRET_BASE/blockcheck.sh"
+    rm -f "$ZAPRET_BASE/init.d/sysv/zapret" "$ZAPRET_BASE/init.d/systemd/zapret.service"
     # Обновляем содержимое, не удаляя каталог целиком: так переустановка не
     # оставляет систему без файлов при обрыве.
     cp -a "$src/." "$ZAPRET_BASE/"
 
-    install -Dm755 "$src/binaries/$arch/nfqws" "$ZAPRET_BASE/nfq/nfqws"
+    install -Dm755 "$src/binaries/$arch/nfqws2" "$ZAPRET_BASE/nfq2/nfqws2"
     install -Dm755 "$src/binaries/$arch/ip2net" "$ZAPRET_BASE/ip2net/ip2net"
     install -Dm755 "$src/binaries/$arch/mdig"   "$ZAPRET_BASE/mdig/mdig"
 
     [[ -n "$saved" ]] && cp -a "$saved" "$ZAPRET_BASE/config"
     chown -R root:root "$ZAPRET_BASE"
-    info "nfqws: $("$ZAPRET_BASE/nfq/nfqws" --version 2>&1 | head -1)"
+    info "nfqws2: $("$ZAPRET_BASE/nfq2/nfqws2" --version 2>&1 | head -1)"
 
     # Хук обязателен до первого старта: иначе UDP-десинк поднимется без
     # conntrack-совместимости и сломает UDP/QUIC до следующего `sonar use`.
@@ -484,13 +490,13 @@ EOF
 
 install_unit() {
     log "Установка systemd-юнита"
-    # Юнит берём из самого zapret: он знает свою схему запуска
-    # (init.d/sysv/zapret start|stop, Type=forking).
-    local src="$ZAPRET_BASE/init.d/systemd/zapret.service"
-    [[ -f "$src" ]] || die "в zapret нет init.d/systemd/zapret.service"
+    # Юнит берём из самого zapret2: он знает свою схему запуска
+    # (init.d/sysv/zapret2 start|stop, Type=forking).
+    local src="$ZAPRET_BASE/init.d/systemd/zapret2.service"
+    [[ -f "$src" ]] || die "в zapret2 нет init.d/systemd/zapret2.service"
 
-    # Пути в юните жёстко прописаны как /opt/zapret — правим, если ставим не туда.
-    sed "s|/opt/zapret|$ZAPRET_BASE|g" "$src" > "/etc/systemd/system/$SERVICE_NAME.service"
+    # Пути в юните жёстко прописаны как /opt/zapret2 — правим, если ставим не туда.
+    sed "s|/opt/zapret2|$ZAPRET_BASE|g" "$src" > "/etc/systemd/system/$SERVICE_NAME.service"
     chmod 644 "/etc/systemd/system/$SERVICE_NAME.service"
     systemctl daemon-reload
     info "юнит: /etc/systemd/system/$SERVICE_NAME.service (автозапуск не включён)"
@@ -599,7 +605,7 @@ main() {
     preflight
     if (( INSTALL_DRY_RUN )); then
         printf 'Проверка пройдена. План установки:\n'
-        printf '  zapret %s -> %s\n' "$ZAPRET_VER" "$ZAPRET_BASE"
+        printf '  zapret2 %s -> %s\n' "$ZAPRET_VER" "$ZAPRET_BASE"
         printf '  Flowseal %s -> %s/flowseal-current\n' "$FLOWSEAL_VER" "$ZAPRET_BASE"
         printf '  команды -> %s\n' "$BIN_DEST"
         printf '  systemd unit -> /etc/systemd/system/%s.service\n' "$SERVICE_NAME"

@@ -16,21 +16,22 @@ export BIN_DEST="$TEST_DIR/bin-dest"
 export SERVICE_NAME=zapret-test
 export ZF_RUNTIME_DIR="$TEST_DIR/run"
 mkdir -p "$ZAPRET_BASE/flowseal-strategies" "$ZAPRET_BASE/flowseal-bin" \
-    "$ZAPRET_BASE/flowseal-lists" "$ZAPRET_BASE/zapret-sonar" "$ZAPRET_BASE/nfq" "$BIN_DEST" "$ZF_RUNTIME_DIR"
+    "$ZAPRET_BASE/flowseal-lists" "$ZAPRET_BASE/zapret-sonar" "$ZAPRET_BASE/nfq2" "$BIN_DEST" "$ZF_RUNTIME_DIR"
 printf '# zapret-sonar-strategy: general.bat\n# zapret-sonar-gamefilter: off\n# zapret-sonar-ipset: none\nNFQWS_OPT="--hostlist=%s/flowseal-lists/list-general.txt"\n' \
     "$ZAPRET_BASE" > "$ZAPRET_BASE/config"
 printf 'user.example\n' > "$ZAPRET_BASE/flowseal-lists/list-general-user.txt"
 
-mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists"
-printf '@echo off\n"%%BIN%%winws.exe" --wf-tcp=443 --dpi-desync=fake\n' > "$TEST_DIR/source/general.bat"
+mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists" "$TEST_DIR/source/lua"
+printf 'lua-test\n' > "$TEST_DIR/source/lua/blobs.lua"
+printf '@echo off\n"%%BIN%%winws2.exe" --wf-tcp-out=443 --dpi-desync=fake\n' > "$TEST_DIR/source/general.bat"
 : > "$TEST_DIR/source/bin/fake.bin"
 printf '203.0.113.113/32\n' > "$TEST_DIR/source/lists/ipset-all.txt"
-cat > "$ZAPRET_BASE/nfq/nfqws" <<EOF
+cat > "$ZAPRET_BASE/nfq2/nfqws2" <<EOF
 #!/usr/bin/env bash
 printf 'called\n' > "$TEST_DIR/nfqws-called"
 exit 1
 EOF
-chmod +x "$ZAPRET_BASE/nfq/nfqws"
+chmod +x "$ZAPRET_BASE/nfq2/nfqws2"
 
 # shellcheck source=../install.sh
 source "$PROJECT_DIR/install.sh"
@@ -74,7 +75,7 @@ rebuild_existing_config
 grep -Fq "$ZAPRET_BASE/flowseal-current/lists" "$ZAPRET_BASE/config"
 finalize_flowseal_install
 [[ ! -e "$ZAPRET_BASE/flowseal-lists" ]]
-[[ "$(cat "$ZAPRET_BASE/.flowseal-version")" == 1.10.4 ]]
+[[ "$(cat "$ZAPRET_BASE/.flowseal-version")" == 2.0.0 ]]
 [[ "$(cat "$ZAPRET_BASE/flowseal-current/lists/list-general-user.txt")" == user.example ]]
 
 printf 'PASS: legacy directories are removed only after config rebuild\n'

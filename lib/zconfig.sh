@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# lib/zconfig.sh — генерация конфига zapret v1 из транслированной стратегии
+# lib/zconfig.sh — генерация конфига zapret2 из транслированной стратегии
 #
 # Состояние (какая стратегия применена, режимы фильтров) НЕ хранится в
 # отдельном файле: оно записывается маркерами в сам конфиг zapret. Один
@@ -101,18 +101,21 @@ zf_write_config() {
         # поэтому механизм подстановки <HOSTLIST> в zapret не используется.
         printf 'MODE_FILTER=none\n'
         printf 'FLOWOFFLOAD=none\n'
-        printf 'TPWS_ENABLE=0\n'
-        printf 'TPWS_SOCKS_ENABLE=0\n'
-        printf 'NFQWS_ENABLE=1\n'
-        printf 'NFQWS_PORTS_TCP=%s\n' "$ZF_PORTS_TCP"
-        printf 'NFQWS_PORTS_UDP=%s\n' "$ZF_PORTS_UDP"
+        # Имя таблицы фиксируем явно: в zapret2 дефолт «zapret2», а доктор,
+        # ownership-маркер и uninstall zapret-sonar ожидают «zapret».
+        printf 'ZAPRET_NFT_TABLE=zapret\n'
+        # QNUM пишем явно: в zapret2 дефолт 300, а доктор, ownership и
+        # dry-run проверяют очередь из конфига (см. ZF_QNUM).
+        printf 'QNUM=%s\n' "${ZF_QNUM:-200}"
+        printf 'NFQWS2_ENABLE=1\n'
+        printf 'NFQWS2_PORTS_TCP=%s\n' "$ZF_PORTS_TCP"
+        printf 'NFQWS2_PORTS_UDP=%s\n' "$ZF_PORTS_UDP"
         # connbytes-лимиты: сколько первых пакетов соединения уходит в очередь.
-        # Значения как в config.default zapret, экономят CPU.
-        printf 'NFQWS_TCP_PKT_OUT=12\n'
-        printf 'NFQWS_TCP_PKT_IN=3\n'
-        printf 'NFQWS_UDP_PKT_OUT=12\n'
-        printf 'NFQWS_UDP_PKT_IN=3\n'
-        printf 'NFQWS_OPT="\n%s\n"\n' "$ZF_OPT"
+        printf 'NFQWS2_TCP_PKT_OUT=12\n'
+        printf 'NFQWS2_TCP_PKT_IN=3\n'
+        printf 'NFQWS2_UDP_PKT_OUT=12\n'
+        printf 'NFQWS2_UDP_PKT_IN=3\n'
+        printf 'NFQWS2_OPT="\n%s\n"\n' "$ZF_OPT"
     } > "$tmp" || { rm -f "$tmp"; return 1; }
 
     # Конфиг исполняется через `.` от root — синтаксическая ошибка означала бы

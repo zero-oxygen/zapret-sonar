@@ -10,10 +10,11 @@ source "$PROJECT_DIR/lib/flowseal.sh"
 # shellcheck source=../lib/zconfig.sh
 source "$PROJECT_DIR/lib/zconfig.sh"
 
-mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists" "$TEST_DIR/old"
-printf '@echo off\n"%%BIN%%winws.exe" --wf-tcp=443\n' > "$TEST_DIR/source/general (ALT1).bat"
+mkdir -p "$TEST_DIR/source/bin" "$TEST_DIR/source/lists" "$TEST_DIR/source/lua" "$TEST_DIR/old"
+printf '@echo off\n"%%BIN%%winws2.exe" --wf-tcp-out=443\n' > "$TEST_DIR/source/general (ALT1).bat"
 : > "$TEST_DIR/source/bin/fake.bin"
 printf 'new.example\n' > "$TEST_DIR/source/lists/list-general.txt"
+printf 'lua-test\n' > "$TEST_DIR/source/lua/blobs.lua"
 printf '203.0.113.5/32\n203.0.113.9/32\n' > "$TEST_DIR/source/lists/ipset-all.txt"
 printf '203.0.113.113/32\n' > "$TEST_DIR/old/ipset-all.txt"
 printf 'old.example\n' > "$TEST_DIR/old/list-general-user.txt"
