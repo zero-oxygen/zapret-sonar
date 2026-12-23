@@ -74,7 +74,7 @@ zf_list_strategies() {
 zf_resolve_strategy() {
     local q="$1" all match n
     all=$(zf_list_strategies) || return 1
-    if printf '%s\n' "$all" | grep -qxF "$q"; then printf '%s\n' "$q"; return 0; fi
+    if grep -qxF "$q" <<< "$all"; then printf '%s\n' "$q"; return 0; fi
     match=$(printf '%s\n' "$all" | grep -iF "$q")
     n=$(printf '%s\n' "$match" | grep -c .)
     if (( n == 1 )); then printf '%s\n' "$match"; return 0; fi
@@ -1209,7 +1209,7 @@ cmd_site() {
             target="${target#http://}"; target="${target#https://}"; target="${target%%/*}"
             target="${target,,}"
             [[ -f "$f" ]] || { printf 'список пуст\n'; return 0; }
-            if ! tr -d '\r' < "$f" 2>/dev/null | grep -qxF "$target"; then
+            if ! grep -qxF "$target" < <(tr -d '\r' < "$f" 2>/dev/null); then
                 printf 'не найден в списке: %s\n' "$target"; return 0
             fi
             if [[ $EUID -eq 0 ]]; then
@@ -1226,7 +1226,7 @@ cmd_site() {
     domain="${domain#http://}"; domain="${domain#https://}"; domain="${domain%%/*}"
     domain="${domain,,}"
     [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "не похоже на домен: $domain"
-    if tr -d '\r' < "$f" 2>/dev/null | grep -qxF "$domain"; then
+    if grep -qxF "$domain" < <(tr -d '\r' < "$f" 2>/dev/null); then
         printf 'уже в списке: %s\n' "$domain"; return 0
     fi
     if [[ $EUID -eq 0 ]]; then
@@ -1646,8 +1646,9 @@ cmd_self_update() {
     chmod 755 "$release_dir/zapret-sonar" "$release_dir/zapret-sonar-tui"
     chmod 644 "$release_dir/RELEASE" "$release_dir/lib/"*.sh
     chown -R root:root "$release_dir"
-    if ! ZF_LIBRARY_MODE=0 ZF_INSTALL_ROOT="$ZF_INSTALL_ROOT" "$release_dir/zapret-sonar" --version \
-        | grep -qx "zapret-sonar $version"; then
+    local version_out
+    if ! version_out=$(ZF_LIBRARY_MODE=0 ZF_INSTALL_ROOT="$ZF_INSTALL_ROOT" "$release_dir/zapret-sonar" --version) \
+        || ! grep -qx "zapret-sonar $version" <<< "$version_out"; then
         rm -rf -- "$release_dir"
         die "новая версия не запускается"
     fi
@@ -1663,7 +1664,9 @@ cmd_self_update() {
     trap '_zf_self_update_interrupted HUP' HUP
     zf_self_switch "$ZF_INSTALL_ROOT" "$release_id" || die "не удалось активировать zapret-sonar $version"
     switched=1
-    if ! ZF_LIBRARY_MODE=0 "$ZF_INSTALL_ROOT/zapret-sonar" --version | grep -qx "zapret-sonar $version"; then
+    local post_version_out
+    if ! post_version_out=$(ZF_LIBRARY_MODE=0 "$ZF_INSTALL_ROOT/zapret-sonar" --version) \
+        || ! grep -qx "zapret-sonar $version" <<< "$post_version_out"; then
         zf_self_switch "$ZF_INSTALL_ROOT" "${old_target#releases/}" \
             || die "post-check self-update не прошёл, предыдущую версию восстановить не удалось"
         rm -rf -- "$release_dir"

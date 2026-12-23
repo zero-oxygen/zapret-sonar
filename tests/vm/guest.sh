@@ -80,7 +80,7 @@ prepare_curl_fixture() {
 prepare_iptables_legacy() {
     update-alternatives --set iptables /usr/sbin/iptables-legacy
     update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
-    iptables --version | grep -q legacy
+    [[ "$(iptables --version)" == *legacy* ]]
     install -d -m 0755 "$NO_NFT_BIN"
     local directory executable name
     for directory in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do
@@ -162,7 +162,9 @@ assert_running() {
     assert_eq 1 "$(wc -w <<< "$pids")" 'expected exactly one installed nfqws2 process'
     grep -Eq '(^|/)system\.slice/zapret\.service$' "/proc/$pids/cgroup" \
         || fail 'nfqws2 process is not tracked in the zapret service cgroup'
-    tr '\0' ' ' < "/proc/$pids/cmdline" | grep -Eq -- '(^| )--qnum(=| )200( |$)' \
+    local cmdline
+    cmdline=$(tr '\0' ' ' < "/proc/$pids/cmdline")
+    grep -Eq -- '(^| )--qnum(=| )200( |$)' <<< "$cmdline" \
         || fail 'nfqws2 does not use queue 200'
     run_command sonar doctor | tee "$RUN_DIR/doctor.txt" || {
         nft list tables >&2 || true

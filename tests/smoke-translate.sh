@@ -83,7 +83,8 @@ fi
 echo "PASS: trailing batch commands ignored"
 
 # Проверка referenced_files
-if zf_referenced_files | grep -q "list-general.txt"; then
+refs=$(zf_referenced_files)
+if grep -q "list-general.txt" <<< "$refs"; then
 echo "PASS: hostlist detected"
 else
     echo "FAIL: hostlist not detected"
