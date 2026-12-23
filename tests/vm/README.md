@@ -34,8 +34,10 @@ and `FORWARD`, followed by complete uninstall cleanup.
 
 ### v1 to v2 migration scenario
 
-`bash tests/vm/run.sh --migration` (default profile `ubuntu-nft`; iptables-legacy and SELinux profiles currently cover fresh install and lifecycle only) starts from a
-real 1.4.1 installation and exercises the user-facing upgrade path:
+`bash tests/vm/run.sh --migration` (default profile `ubuntu-nft`; `arch-nft` and
+`fedora-nft` with SELinux enforcing are supported too; `ubuntu-iptables-legacy`
+covers fresh install and lifecycle only) starts from a real 1.4.1 installation
+and exercises the user-facing upgrade path:
 
 1. The host harness archives the `v1.4.1` tag and builds the current release
    asset with `scripts/build-release.sh`; the local repository must have that
@@ -49,7 +51,8 @@ real 1.4.1 installation and exercises the user-facing upgrade path:
    pending guard must block `sonar use` and point at `sonar migrate`.
 4. A second `sonar self-update` performs the migration (zapret2 engine,
    Flowseal 2.0.0, preserved strategy, user lists and autostart, active service,
-   root-owned `pre-v2-*.tar.gz` backup with mode 600 containing the old `nfqws`).
+   SELinux contexts relabeled where SELinux is enforcing, root-owned
+   `pre-v2-*.tar.gz` backup with mode 600 containing the old `nfqws`).
 5. `sonar validate --json` (24/24), `sonar doctor`, NFQUEUE 200 rules, and
    `sonar uninstall` cleanup must pass.
 
@@ -81,6 +84,7 @@ bash tests/vm/run.sh arch-nft
 bash tests/vm/run.sh ubuntu-iptables-legacy
 bash tests/vm/run.sh fedora-nft
 bash tests/vm/run.sh --migration ubuntu-nft
+bash tests/vm/run.sh --migration arch-nft fedora-nft --jobs 2
 ```
 
 Pinned inputs are declared in `images.tsv`, `upstream.tsv`, and
