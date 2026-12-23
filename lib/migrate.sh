@@ -69,10 +69,13 @@ zf_do_migrate() {
     # Точный установленный юнит тоже часть отката: шаблон из старого дерева
     # не обязан совпадать с тем, что реально лежит в systemd.
     local unit_path="$systemd_dir/$ZF_SERVICE.service"
-    local unit_backup="$backup.unit"
+    local unit_backup="$backup.unit.tar"
     local unit_absent="$backup.unit.absent"
     if [[ -e "$unit_path" || -L "$unit_path" ]]; then
-        cp -a "$unit_path" "$unit_backup" || die "миграция: не удалось сохранить systemd-юнит"
+        # tar хранит тип (файл или симлинк) и права; chmod на сам архив не
+        # следует по симлинку и не меняет исходный юнит.
+        tar -cpf "$unit_backup" -C "$systemd_dir" "$ZF_SERVICE.service" \
+            || die "миграция: не удалось сохранить systemd-юнит"
         chmod 600 "$unit_backup" || die "миграция: не удалось выставить права на $unit_backup"
     else
         : > "$unit_absent" || die "миграция: не удалось записать отметку об отсутствии юнита"
@@ -105,7 +108,8 @@ zf_do_migrate() {
         tar -xzf "$backup" -C "$base" || restore_ok=0
         chown -R root:root "$base" 2>/dev/null || restore_ok=0
         if [[ -f "$unit_backup" ]]; then
-            install -Dm644 "$unit_backup" "$unit_path" || restore_ok=0
+            rm -f "$unit_path" || restore_ok=0
+            tar -xpf "$unit_backup" -C "$systemd_dir" || restore_ok=0
         elif [[ -f "$unit_absent" ]]; then
             rm -f "$unit_path" || restore_ok=0
         else
@@ -205,9 +209,13 @@ zf_do_migrate() {
 
     local unit_src="$base/init.d/systemd/zapret2.service"
     [[ -f "$unit_src" ]] || _zf_migrate_fail "в zapret2 нет init.d/systemd/zapret2.service"
-    sed "s|/opt/zapret2|$base|g" "$unit_src" > "$systemd_dir/$ZF_SERVICE.service" \
-        || _zf_migrate_fail "не удалось записать systemd-юнит"
-    chmod 644 "$systemd_dir/$ZF_SERVICE.service"
+    local unit_tmp="$systemd_dir/.$ZF_SERVICE.service.$$"
+    if ! sed "s|/opt/zapret2|$base|g" "$unit_src" > "$unit_tmp" \
+        || ! chmod 644 "$unit_tmp" \
+        || ! mv -Tf "$unit_tmp" "$unit_path"; then
+        rm -f "$unit_tmp"
+        _zf_migrate_fail "не удалось записать systemd-юнит"
+    fi
     systemctl daemon-reload >/dev/null 2>&1 || _zf_migrate_fail "systemctl daemon-reload завершился ошибкой"
 
     zf_write_udp_conntrack_hook \

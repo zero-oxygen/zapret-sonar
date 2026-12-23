@@ -144,10 +144,12 @@ grep -q 'restart' "$SYSTEMCTL_LOG"
 backup=$(find "$ZF_BACKUP_DIR" -name 'pre-v2-*.tar.gz' | head -1)
 [[ -n "$backup" ]]
 [[ "$(stat -c %a "$backup")" == 600 ]]
-[[ -f "$backup.unit" && "$(stat -c %a "$backup.unit")" == 600 ]]
-grep -q 'legacy-unit-sentinel' "$backup.unit"
+[[ -f "$backup.unit.tar" && "$(stat -c %a "$backup.unit.tar")" == 600 ]]
+tar -xOf "$backup.unit.tar" "$ZF_SERVICE.service" > "$TEST_DIR/unit-backup.txt"
+grep -q 'legacy-unit-sentinel' "$TEST_DIR/unit-backup.txt"
 [[ ! -e "$backup.unit.absent" ]]
-tar -tzf "$backup" | grep -q './nfq/nfqws'
+tar -tzf "$backup" > "$TEST_DIR/backup-list.txt"
+grep -qF './nfq/nfqws' "$TEST_DIR/backup-list.txt"
 [[ "$(cat "$base/zapret-sonar/marker")" == keep ]]
 grep -q 'Миграция на zapret2 завершена' "$TEST_DIR/migrate.out"
 printf 'PASS: legacy v1 installation migrates to zapret2 with backup\n'
@@ -210,3 +212,38 @@ set -e
 [[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
 grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
 printf 'PASS: download failure before mutation leaves the installation untouched\n'
+
+# 6. Юнит-симлинк: бэкап и откат сохраняют тип, цель и права цели.
+make_legacy_base "$base"
+printf '[Service]\nExecStart=/opt/zapret/init.d/sysv/zapret start\n# legacy-unit-sentinel\n' \
+    > "$TEST_DIR/unit-target"
+chmod 640 "$TEST_DIR/unit-target"
+rm -f "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+ln -s "$TEST_DIR/unit-target" "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+: > "$SYSTEMCTL_LOG"
+sleep 1
+SYSTEMCTL_RESTART_RC=1
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'прежняя установка восстановлена'* ]]
+[[ -L "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service" ]]
+[[ "$(readlink "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service")" == "$TEST_DIR/unit-target" ]]
+[[ "$(stat -c %a "$TEST_DIR/unit-target")" == 640 ]]
+grep -q 'legacy-unit-sentinel' "$TEST_DIR/unit-target"
+printf 'PASS: symlinked unit is backed up and restored without touching its target\n'
+
+# 7. Юнита не было: откат удаляет созданный юнит.
+make_legacy_base "$base"
+rm -f "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+sleep 1
+SYSTEMCTL_RESTART_RC=1
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ ! -e "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service" && ! -L "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service" ]]
+absent=$(find "$ZF_BACKUP_DIR" -name 'pre-v2-*.tar.gz.unit.absent' -print | sort | tail -1)
+[[ -n "$absent" ]]
+printf 'PASS: absent unit is restored as absent\n'
