@@ -924,10 +924,14 @@ cmd_describe() {
     printf 'порты UDP : %s\n\n' "${ZF_PORTS_UDP:-—}"
 
     # Методы lua-desync и blob-фейки — главное отличие стратегий друг от друга.
+    # Длинные списки переносим по словам с отступом, чтобы не рвались слова.
+    local methods blobs
+    methods=$(printf '%s' "$ZF_OPT" | grep -oE -- '--lua-desync=[a-z_]+' | sed 's/--lua-desync=//' | sort -u | paste -sd' ' -)
+    blobs=$(printf '%s' "$ZF_OPT" | grep -oE -- 'blob=[A-Za-z0-9_]+' | sed 's/blob=//' | sort -u | paste -sd' ' -)
     printf 'методы    : %s\n' \
-        "$(printf '%s' "$ZF_OPT" | grep -oE -- '--lua-desync=[a-z_]+' | sed 's/--lua-desync=//' | sort -u | paste -sd' ' -)"
+        "$(printf '%s' "${methods:-—}" | fold -s -w 44 | sed '2,$s/^/            /')"
     printf 'фейки     : %s\n' \
-        "$(printf '%s' "$ZF_OPT" | grep -oE -- 'blob=[A-Za-z0-9_]+' | sed 's/blob=//' | sort -u | paste -sd' ' -)"
+        "$(printf '%s' "${blobs:-—}" | fold -s -w 44 | sed '2,$s/^/            /')"
     local profiles
     profiles=$(printf '%s' "$ZF_OPT" | grep -o -- '--name=' | wc -l)
     printf 'профилей  : %s\n' "$profiles"
