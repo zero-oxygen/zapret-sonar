@@ -25,7 +25,7 @@ fi
 TUI_DIR="$(cd "$(dirname "$TUI_SELF")" && pwd)"
 CLI="${TUI_INSTALL_ROOT:-$TUI_DIR}/zapret-sonar"
 [[ -x "$CLI" ]] || { printf 'не найден zapret-sonar рядом с TUI: %s\n' "$CLI" >&2; exit 1; }
-command -v fzf >/dev/null 2>&1 || { printf 'нужен fzf: pacman -S fzf\n' >&2; exit 1; }
+command -v fzf >/dev/null 2>&1 || { printf 'нужен fzf: установите пакет fzf вашим пакетным менеджером\n' >&2; exit 1; }
 
 # Цвета берутся из палитры терминала (ANSI 0-15), как в btop: тема
 # пользователя (foot/Noctalia, тёмная/светлая, ssh) применяется сама.
@@ -72,11 +72,13 @@ header_line() {
     # Сервис: работает/остановлен вместо systemd-жаргона.
     # Тег (авто) — dim, чтобы не отвлекал, но был заметен.
     local svc_c svc_t auto_tag=""
-    if [[ "$svc" == "active" ]]; then
-        svc_c="$C_OK"; svc_t='работает'
-    else
-        svc_c="$C_BAD"; svc_t='остановлен'
-    fi
+    case "$svc" in
+        active)              svc_c="$C_OK";   svc_t='работает' ;;
+        inactive|deactivating) svc_c="$C_BAD"; svc_t='остановлен' ;;
+        failed)              svc_c="$C_BAD";  svc_t='сбой' ;;
+        '')                  svc_c="$C_WARN"; svc_t='неизвестно' ;;
+        *)                   svc_c="$C_WARN"; svc_t="$svc" ;;
+    esac
     [[ "$auto" == "enabled" ]] && auto_tag=" ${C_DIM}(авто)${C_OFF}"
 
     # Отсутствие стратегии — это не нейтральное состояние, а причина, по
@@ -215,6 +217,17 @@ action_site() {
     pause
 }
 
+action_baseline() {
+    printf '\n%sПроверка без обхода.%s Сервис zapret будет временно остановлен, чтобы проверить доступность целей напрямую, затем будет запущен снова.\n' \
+        "$C_WARN" "$C_OFF"
+    printf 'Продолжить? [y/N] '
+    local a; read -r a || return 0
+    [[ "$a" =~ ^[yYдД]$ ]] || return 0
+    printf '\n'
+    "$CLI" baseline
+    pause
+}
+
 action_self_update() {
     printf '\n%sОбновление zapret-sonar с GitHub%s\n\n' "$C_ACC" "$C_OFF"
     printf 'Продолжить? [y/N] '
@@ -226,7 +239,7 @@ action_self_update() {
 
 action_rollback() {
     local snapshot
-    snapshot=$("$CLI" _snapshot_ids 2>/dev/null | fzf --color="$FZF_COLOR" --height=50% --border=rounded --prompt='snapshot > ')
+    snapshot=$("$CLI" _snapshot_ids 2>/dev/null | fzf --color="$FZF_COLOR" --height=50% --border=rounded --prompt='снимок > ')
     [[ -n "$snapshot" ]] || return 0
     printf '\n%sПереключить Flowseal на %s?%s [y/N] ' "$C_WARN" "$snapshot" "$C_OFF"
     local a; read -r a || return 0
@@ -274,7 +287,11 @@ action_service() {
 main_menu() {
     local choice refresh_cmd
     local -a refresh_opt=()
-    printf -v refresh_cmd 'sleep 0.2; %q --header-wait' "${BASH_SOURCE[0]}"
+    if [[ -n "${TUI_INSTALL_ROOT:-}" ]]; then
+        printf -v refresh_cmd 'sleep 0.2; %q --install-root %q --header-wait' "${BASH_SOURCE[0]}" "$TUI_INSTALL_ROOT"
+    else
+        printf -v refresh_cmd 'sleep 0.2; %q --header-wait' "${BASH_SOURCE[0]}"
+    fi
     if printf 'x\n' | fzf --color="$FZF_COLOR" --bind='start:bg-transform-header(echo test)' --filter=x >/dev/null 2>&1; then
         refresh_opt=(--bind="start:bg-transform-header($refresh_cmd)")
     fi
@@ -311,7 +328,7 @@ main_menu() {
             'Подобрать рабочую стратегию автоматически') action_try ;;
             'Выбрать стратегию вручную')                 action_use ;;
             "$MENU_CHECK")                              printf '\n'; "$CLI" check; pause ;;
-            'Показать, что заблокировано без обхода')    printf '\n'; "$CLI" baseline; pause ;;
+            'Показать, что заблокировано без обхода')    action_baseline ;;
             'Состояние и окружение')                     printf '\n'; "$CLI" status; pause ;;
             'Управление сайтами обхода')                 action_site ;;
             'Обход для игр')                             action_gamefilter ;;
