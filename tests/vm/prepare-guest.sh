@@ -26,7 +26,7 @@ case "$image_id" in
     arch-*)
         # Keep the rolling distribution reproducible by provisioning from the
         # dated archive snapshot matching the pinned cloud image.
-        printf 'Server = https://archive.archlinux.org/repos/2026/09/01/$repo/os/$arch\n' > /etc/pacman.d/mirrorlist
+        printf 'Server = https://archive.archlinux.org/repos/2026/12/15/$repo/os/$arch\n' > /etc/pacman.d/mirrorlist
         pacman -Syyu --noconfirm --needed --noprogressbar \
             bash curl tar coreutils findutils grep sed util-linux iproute2 \
             systemd nftables iptables ipset jq
