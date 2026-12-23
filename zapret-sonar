@@ -1899,18 +1899,20 @@ _zf_nft_table_is_owned() {
     grep -Eq '^[[:space:]]*chain prenat \{' <<< "$rules" || return 1
     grep -Eq '^[[:space:]]*chain predefrag_nfqws \{' <<< "$rules" || return 1
     expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
+    # Признак протокола ищем как отдельное слово: zapret2 пишет строки
+    # «meta nfproto ipv4 tcp ...», а не «tcp ...» как zapret v1.
     post_tcp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
                     /^[[:space:]]*chain / { in_chain=0 }
-                    in_chain && /^[[:space:]]*tcp / { print }' <<< "$rules" | grep -Ec "$expected" || true)
+                    in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
     post_udp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
                     /^[[:space:]]*chain / { in_chain=0 }
-                    in_chain && /^[[:space:]]*udp / { print }' <<< "$rules" | grep -Ec "$expected" || true)
+                    in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
     pre_tcp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
                    /^[[:space:]]*chain / { in_chain=0 }
-                   in_chain && /^[[:space:]]*tcp / { print }' <<< "$rules" | grep -Ec "$expected" || true)
+                   in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
     pre_udp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
                    /^[[:space:]]*chain / { in_chain=0 }
-                   in_chain && /^[[:space:]]*udp / { print }' <<< "$rules" | grep -Ec "$expected" || true)
+                   in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
     (( post_tcp == 1 && post_udp == 1 && pre_tcp == 1 && pre_udp == 1 )) || return 1
     while read -r kind name; do
         case "$kind:$name" in
