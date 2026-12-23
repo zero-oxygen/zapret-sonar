@@ -21,7 +21,7 @@
 set -euo pipefail
 
 ZAPRET_VER="${ZAPRET_VER:-v72.13}"
-FLOWSEAL_VER="${FLOWSEAL_VER:-1.10.2}"
+FLOWSEAL_VER="${FLOWSEAL_VER:-1.10.4}"
 
 ZAPRET_BASE="${ZAPRET_BASE:-/opt/zapret}"
 BIN_DEST="${BIN_DEST:-/usr/local/bin}"
@@ -324,6 +324,14 @@ fetch_flowseal() {
     root=$(find "$STAGING/fs" -maxdepth 2 -name 'general*.bat' -printf '%h\n' 2>/dev/null | head -1)
     [[ -n "$root" ]] || die "в архиве Flowseal не найдено стратегий general*.bat"
     [[ -d "$root/bin" && -d "$root/lists" ]] || die "в архиве Flowseal нет bin/ или lists/"
+
+    # Поколение набора должно совпадать с поколением движка, который ставит
+    # этот установщик: winws.exe + nfqws (1) или winws2.exe + nfqws2 (2).
+    local major
+    major=$(zf_flowseal_tree_major "$root" || true)
+    if [[ -n "$major" && "$major" != "$ZF_FLOWSEAL_SUPPORTED_MAJOR" ]]; then
+        die "Flowseal $FLOWSEAL_VER — поколение $major (winws2/Lua), а этот установщик ставит zapret v1 и поддерживает поколение $ZF_FLOWSEAL_SUPPORTED_MAJOR; укажите FLOWSEAL_VER из ряда 1.x"
+    fi
     FETCHED_FLOWSEAL="$root"
 }
 

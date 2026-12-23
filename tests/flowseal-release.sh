@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-FLOWSEAL_VER="${FLOWSEAL_VER:-1.10.2}"
+FLOWSEAL_VER="${FLOWSEAL_VER:-1.10.4}"
 ZAPRET_VER="${ZAPRET_VER:-v72.13}"
 ARCH="${ARCH:-linux-x86_64}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

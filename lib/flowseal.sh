@@ -3,6 +3,43 @@
 [[ -n "${_ZF_FLOWSEAL_SH:-}" ]] && return 0
 _ZF_FLOWSEAL_SH=1
 
+# Поколение Flowseal, совместимое с текущим backend.
+# 1 — winws.exe + zapret v1 (nfqws); 2 — winws2.exe + zapret2 (nfqws2, Lua-профили).
+ZF_FLOWSEAL_SUPPORTED_MAJOR="${ZF_FLOWSEAL_SUPPORTED_MAJOR:-1}"
+
+# zf_flowseal_major VERSION — мажорная версия Flowseal (ведущий v допускается).
+zf_flowseal_major() {
+    local v="${1:-}"
+    v="${v#v}"
+    [[ "$v" =~ ^([0-9]+)([.][0-9]+)*$ ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# zf_flowseal_version_supported VERSION — совместим ли релиз с текущим backend.
+zf_flowseal_version_supported() {
+    local major
+    major=$(zf_flowseal_major "$1") || return 1
+    [[ "$major" == "$ZF_FLOWSEAL_SUPPORTED_MAJOR" ]]
+}
+
+# zf_flowseal_tree_major DIR — поколение набора стратегий (1/2) по содержимому.
+zf_flowseal_tree_major() {
+    local dir="$1" scan file
+    [[ -d "$dir" ]] || return 1
+    [[ -d "$dir/lua" ]] && { printf '2\n'; return 0; }
+    scan="$dir"
+    [[ -d "$dir/strategies" ]] && scan="$dir/strategies"
+    for file in "$scan"/*.bat; do
+        [[ -f "$file" ]] || continue
+        if grep -qa -- 'winws2\.exe' "$file"; then printf '2\n'; return 0; fi
+    done
+    for file in "$scan"/*.bat; do
+        [[ -f "$file" ]] || continue
+        if grep -qa -- 'winws\.exe' "$file"; then printf '1\n'; return 0; fi
+    done
+    return 1
+}
+
 zf_prepare_flowseal_tree() {
     local src="$1" dest="$2" old_lists="${3:-}"
     local sdir="$dest/strategies" bdir="$dest/bin" ldir="$dest/lists"
