@@ -67,9 +67,25 @@ zf_do_migrate() {
         || die "миграция: не удалось сохранить бэкап в $backup"
     chmod 600 "$backup" || die "миграция: не удалось выставить права на $backup"
 
+    # Имя nft-таблицы прежнего firewall: нужна чистая таблица, иначе цепи
+    # zapret v1 останутся рядом с цепями zapret2 (дублирующие hook-цепи).
+    local old_table=""
+    if [[ -f "$base/.zapret-sonar-firewall" ]]; then
+        old_table=$(sed -n 's/^TABLE=//p' "$base/.zapret-sonar-firewall" | head -1)
+    fi
+    [[ -n "$old_table" ]] || old_table=$(sed -n 's/^ZAPRET_NFT_TABLE=//p' "$base/config" 2>/dev/null | head -1)
+    old_table="${old_table:-zapret}"
+    [[ "$old_table" =~ ^[A-Za-z0-9_.-]+$ ]] || old_table=zapret
+
+    _zf_migrate_clean_nft() {
+        command -v nft >/dev/null 2>&1 || return 0
+        nft delete table inet "$old_table" >/dev/null 2>&1 || true
+    }
+
     _zf_migrate_restore() {
         local restore_ok=1
         systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 || true
+        _zf_migrate_clean_nft
         ( cd "$base" \
             && find . -mindepth 1 -maxdepth 1 \
                 ! -name zapret-sonar ! -name .bak ! -name tmp \
@@ -103,6 +119,15 @@ zf_do_migrate() {
     trap '_zf_migrate_interrupted INT' INT
     trap '_zf_migrate_interrupted TERM' TERM
     trap '_zf_migrate_interrupted HUP' HUP
+
+    # Старый сервис останавливаем его же init-скриптом (юнит/файлы ещё v1),
+    # затем убираем прежнюю nft-таблицу, чтобы zapret2 построил её заново.
+    if (( old_active )); then
+        printf 'Остановка сервиса %s (прежний движок)...\n' "$ZF_SERVICE"
+        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 \
+            || _zf_migrate_fail "не удалось остановить сервис $ZF_SERVICE"
+    fi
+    _zf_migrate_clean_nft
 
     # --- Скачивание zapret2 ---
     local zver

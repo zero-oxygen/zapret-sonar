@@ -184,7 +184,7 @@ assert_running() {
         local chain protocol
         for chain in postnat prenat; do
             for protocol in tcp udp; do
-                assert_eq 1 "$(nft list chain inet zapret "$chain" | awk -v protocol="$protocol" '$1 == protocol && $0 ~ /queue/ && $0 ~ /to 200([[:space:]]|$)/ { count++ } END { print count+0 }')" \
+                assert_eq 1 "$(nft list chain inet zapret "$chain" | awk -v protocol="$protocol" '$0 ~ /queue/ && $0 ~ /(to|num) 200([[:space:]]|$)/ && $0 ~ ("(^|[[:space:]])" protocol "[[:space:]]") { count++ } END { print count+0 }')" \
                     "unexpected nftables NFQUEUE rule count for $chain/$protocol"
             done
         done

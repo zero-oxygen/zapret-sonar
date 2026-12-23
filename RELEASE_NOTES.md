@@ -1,27 +1,37 @@
 ## Изменения
 
-- Исправлена потеря conntrack-записи при UDP-обходе в POSTNAT-режиме: сгенерированные `nfqws` копии больше не остаются `notrack`, поэтому ответы не сопоставляются с записью и не режутся политикой firewall по умолчанию. Сбой проявлялся как ошибка «Не установлен маршрут» в Discord при подключении к голосовому каналу и как недоступный Discord HTTP/3 при активном обходе.
-- Хук ограничен UDP нефрагментированного IPv4: TCP, IPv6 и фрагменты не затрагиваются.
-- Хук ставится установщиком до первого старта и восстанавливается при каждой смене стратегии.
-- При обновлении с 1.4.0 хук появляется не сразу: `sonar self-update` переключает только код, поэтому после него нужно применить стратегию (`sonar use`/`try`) или переустановить; `sonar doctor` до этого покажет отсутствие хука. Начиная с 1.4.1 self-update перезаписывает файл хука сам, а правило применяется после перезапуска сервиса.
-- `sonar doctor` проверяет наличие правила и его позицию: отдельно сообщается об отсутствующем хуке, о хуке, который есть, но не применён до перезапуска, и о правиле, стоящем после `notrack`.
-- `sonar check` при провале Discord HTTP/3 с рабочей контрольной целью печатает подсказку про локальный UDP-conntrack и `doctor`.
-- Добавлен regression-тест генерации хука, расширены тесты `doctor` и VM-матрицы: структурная проверка порядка правила и дифференциальная проверка conntrack с хуком и без него.
-- Фоновая проверка обновлений в тестах стала офлайн-детерминированной: воркер запускается отдельным процессом и больше не зависит от реальных релизов GitHub.
+- Движок переведён на zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9) и стратегии Flowseal 2.x (`winws2.exe` + Lua-профили). Поддержка zapret v1 удалена; dual-backend не предусмотрен.
+- `lib/translate.sh` понимает диалект Flowseal 2.x: `winws2.exe`, пустые строки внутри `^`-продолжений, подстановки `%LUA%`, `%YoutubeWSProfile%`, `%YoutubeWSOptions%`, `%GameFilter*%`, извлечение портов `--wf-tcp-out/--wf-udp-out`, удаление WinDivert-флагов (`--wf-*`), отказ при неизвестной подстановке `%…%`. Все 24 стратегии Flowseal 2.0.0 проходят `nfqws2 --dry-run`.
+- Набор Flowseal теперь включает `lua/` (`blobs.lua`, `zapret-lib.lua`, `zapret-antidpi.lua`, …); без `lua/` набор отклоняется.
+- Генерируемый конфиг использует ключи zapret2 (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), явно задаёт `QNUM` и `ZAPRET_NFT_TABLE=zapret`, а `NFQWS2_OPT` начинается с `--chdir=<flowseal-current>`, чтобы `blobs.lua` находил `.bin` из набора Flowseal.
+- `sonar upgrade` и проверка обновлений переведены на `bol-van/zapret2`; апгрейд движка ставит полное дерево (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) с бэкапом и откатом.
+- `sonar doctor`, ownership/uninstall и `status` учитывают `nfqws2`, `init.d/sysv/zapret2` и nft-объекты zapret2; предпросмотр стратегии показывает Lua-методы, blob-и и профили.
+- Миграция zapret-sonar 1.x (zapret v1) на zapret2 без переустановки: `sonar self-update` на 1.4.1 переключает только код, а повторный `sonar self-update` или `sudo sonar migrate` распознаёт движок zapret v1 и выполняет миграцию. Создаётся бэкап `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, ставятся zapret2 и Flowseal 2.x, переносятся пользовательские списки и режимы, конфиг пересобирается для прежней стратегии, сервис перезапускается; при сбое выполняется откат. До завершения миграции несовместимые команды заблокированы с подсказкой.
+- `install.sh` ставит zapret2 v1.0.9 и Flowseal 2.0.0, удаляет v1-файлы (`nfq/`, `init.d/sysv/zapret`, старый юнит) и создаёт юнит на основе `init.d/systemd/zapret2.service`.
+- Версия 2.0.0.
 
 ## Ограничения
 
-- HTTP/3 probe по-прежнему проверяет одну Discord HTTP-цель и не проверяет Discord Voice/STUN.
-- Успешный `check` не доказывает работу голоса: это разные проверки.
-- Хук лечит локальную потерю conntrack, но не помогает, если UDP фильтруется на стороне провайдера.
+- Успешный `sonar check` не доказывает работу Discord Voice и воспроизведения YouTube; отдельные UDP/Voice и throughput probes не реализованы.
+- `sha256sum.txt` zapret2 покрывает только бинарники (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/` и `common/` загружаются по TLS.
+- UDP conntrack-хук реализован для nftables; ветка iptables не покрыта.
+- Полный откат после миграции выполняется из бэкапа `/var/backups/zapret-sonar/pre-v2-*.tar.gz`; старый релиз zapret-sonar остаётся в `releases/previous`.
 
 ## English summary
 
-- Fixed conntrack loss for UDP copies in POSTNAT mode: generated `nfqws` copies are no longer left `notrack`, so replies are not matched against the entry and are not dropped by the default firewall policy. The failure showed up as a Discord voice "No route" error and as unreachable Discord HTTP/3 while the bypass was active.
-- The hook is limited to unfragmented IPv4 UDP; TCP, IPv6, and fragments are untouched.
-- The installer writes the hook before the first start, and every strategy change restores it.
-- When upgrading from 1.4.0 the hook is not there immediately: `sonar self-update` only switches the code, so a strategy apply (`sonar use`/`try`) or a reinstall is needed afterwards, and `sonar doctor` reports the missing hook until then. Starting with 1.4.1, self-update rewrites the hook file itself and the rule applies after the next service restart.
-- `sonar doctor` reports a missing hook, a hook that is present but not applied, and a rule placed after `notrack`.
-- `sonar check` prints a UDP-conntrack hint when Discord HTTP/3 fails while the control target works.
-- Added a hook-generation regression test, extended doctor tests, and added structural ordering and differential conntrack checks to the VM lifecycle matrix.
-- Limitations: the hook does not help when UDP is filtered upstream, and a passing `check` does not prove voice works.
+- The engine is now zapret2 (`nfqws2`, bol-van/zapret2 v1.0.9) with Flowseal 2.x strategies (`winws2.exe` + Lua profiles). zapret v1 support is removed; no dual backend.
+- `lib/translate.sh` handles the Flowseal 2.x dialect: `winws2.exe`, blank lines inside caret continuations, `%LUA%`/`%YoutubeWS*`/`%GameFilter*` substitutions, `--wf-tcp-out/--wf-udp-out` port extraction, removal of WinDivert flags (`--wf-*`), fail-closed on unknown `%...%`. All 24 Flowseal 2.0.0 strategies pass `nfqws2 --dry-run`.
+- The Flowseal set now includes `lua/` (`blobs.lua`, `zapret-lib.lua`, `zapret-antidpi.lua`, ...); a set without `lua/` is rejected.
+- The generated config uses zapret2 keys (`NFQWS2_ENABLE`, `NFQWS2_PORTS_TCP/UDP`, `NFQWS2_*_PKT_*`, `NFQWS2_OPT`), sets `QNUM` and `ZAPRET_NFT_TABLE=zapret` explicitly, and starts `NFQWS2_OPT` with `--chdir=<flowseal-current>` so `blobs.lua` finds the Flowseal `.bin` payloads.
+- `sonar upgrade` and update checks use `bol-van/zapret2`; the engine upgrade installs the full tree (`nfqws2`, `ip2net`, `mdig`, `lua/`, `common/`, `init.d/`) with backup and rollback.
+- `doctor`, ownership/uninstall and `status` understand `nfqws2`, `init.d/sysv/zapret2`, and zapret2 nft objects; the strategy preview shows Lua methods, blobs, and profiles.
+- Migration from zapret-sonar 1.x (zapret v1) to zapret2 without reinstalling: `sonar self-update` on 1.4.1 switches the wrapper code only; a second `sonar self-update` or `sudo sonar migrate` detects the zapret v1 engine and performs the migration. It saves a backup to `/var/backups/zapret-sonar/pre-v2-*.tar.gz`, installs zapret2 and Flowseal 2.x, preserves user lists and modes, rebuilds the config for the previous strategy, and restarts the service; failures roll back. Until migration completes, incompatible commands are blocked with a hint.
+- `install.sh` installs zapret2 v1.0.9 and Flowseal 2.0.0, removes v1 files (`nfq/`, `init.d/sysv/zapret`, the old unit) and creates the unit from `init.d/systemd/zapret2.service`.
+- Version 2.0.0.
+
+## Ограничения
+
+- A passing `sonar check` does not prove Discord Voice or YouTube playback; dedicated UDP/Voice and throughput probes are not implemented.
+- zapret2's `sha256sum.txt` covers binaries only (`nfqws2`, `ip2net`, `mdig`); `lua/`, `init.d/` and `common/` are fetched over TLS.
+- The UDP conntrack hook is implemented for nftables; the iptables branch is not covered.
+- A full rollback after migration is restored from `/var/backups/zapret-sonar/pre-v2-*.tar.gz`; the previous zapret-sonar release stays in `releases/previous`.
