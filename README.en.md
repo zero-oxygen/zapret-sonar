@@ -12,7 +12,7 @@
 
 A wrapper for [zapret2](https://github.com/bol-van/zapret2) on Linux with `systemd`, built around [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x strategies. It translates Flowseal `.bat` strategies (profiles + Lua) into `nfqws2` arguments and manages installation, selection, checks, and updates.
 
-> Version 2.0.0 runs on zapret2 and Flowseal 2.x. To migrate an existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x), run `sonar self-update --version 2.0.0` on 1.4.1, then `sudo sonar migrate`. See [Migration from 1.x](#migration-from-1x-zapret-v1).
+> Version 2.0.1 runs on zapret2 and Flowseal 2.x. To migrate an existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x), run `sonar self-update --version 2.0.1` on 1.4.1, then `sudo sonar migrate`. See [Migration from 1.x](#migration-from-1x-zapret-v1).
 
 ## Navigation
 
@@ -51,7 +51,7 @@ The documented installation path intentionally uses a checkout instead of `curl 
 
 An existing zapret-sonar 1.x installation is moved to zapret2 and Flowseal 2.x without a manual reinstall:
 
-1. On zapret-sonar 1.4.1, run `sonar self-update --version 2.0.0`. It updates only the wrapper code to 2.0.0; the engine stays zapret v1.
+1. On zapret-sonar 1.4.1, run `sonar self-update --version 2.0.1`. It updates only the wrapper code to 2.0.1; the engine stays zapret v1.
 2. Then run `sudo sonar migrate` (or `sonar self-update` again). It downloads and verifies zapret2 v1.0.9 and Flowseal 2.0.0, saves `/opt/zapret` and the systemd unit under `/var/backups/zapret-sonar/pre-v2-*`, preserves user lists and modes, rebuilds the config for the previous strategy, and starts the service if it was running. On failure the installation and unit are restored from the backup.
 3. If the service was running and the previous strategy is missing from Flowseal 2.0.0 or its config cannot be built, the migration is cancelled and the previous installation is restored. If the service was stopped, the migrated installation is left without a config; choose a strategy again (`sudo sonar try --keep`).
 
