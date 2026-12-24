@@ -211,7 +211,7 @@ There is no separate retained v1 runtime for a manual return from 2.x to 1.x. Th
    ```bash
    backup="/var/backups/zapret-sonar/pre-v2-<time>.tar.gz"
    sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" >/dev/null 2>&1 || sudo test -f "$backup.unit.absent"; } \
+     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
      || echo 'backup missing or corrupted: fix before uninstalling'
    ```
 2. Stop the service and remove the 2.x installation: `sudo sonar uninstall` (it backs up user data first), or clean `/opt/zapret` and the systemd unit manually.
@@ -219,7 +219,7 @@ There is no separate retained v1 runtime for a manual return from 2.x to 1.x. Th
 4. Replace the installed tree with the backup set while keeping the 1.4.1 wrapper; the archive and unit data are verified again before cleaning the tree:
    ```bash
    sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo test -f "$backup.unit.tar" || sudo test -f "$backup.unit.absent"; } \
+     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
      && sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
      && sudo tar -xzf "$backup" -C /opt/zapret \
      && sudo chown -R root:root /opt/zapret
