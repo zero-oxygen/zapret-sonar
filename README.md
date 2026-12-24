@@ -211,7 +211,7 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
    ```bash
    backup="/var/backups/zapret-sonar/pre-v2-<время>.tar.gz"
    sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" >/dev/null 2>&1 || sudo test -f "$backup.unit.absent"; } \
+     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
      || echo 'backup missing or corrupted: fix before uninstalling'
    ```
 2. Остановите сервис и удалите установку 2.x: `sudo sonar uninstall` (он предварительно сохранит пользовательские данные) либо очистите `/opt/zapret` и systemd-юнит вручную.
@@ -219,7 +219,7 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 4. Замените установленное дерево набором из бэкапа, сохранив wrapper 1.4.1; перед очисткой дерева ещё раз проверяются архив и наличие данных юнита:
    ```bash
    sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo test -f "$backup.unit.tar" || sudo test -f "$backup.unit.absent"; } \
+     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
      && sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
      && sudo tar -xzf "$backup" -C /opt/zapret \
      && sudo chown -R root:root /opt/zapret
