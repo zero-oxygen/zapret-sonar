@@ -36,7 +36,7 @@ run_cli() {
 
 run_cli check --json
 (( CLI_RC == 1 ))
-jq -e '.command == "check" and (.ok | not) and .failed == 7' <<< "$CLI_OUTPUT" >/dev/null
+jq -e '.command == "check" and (.ok | not) and .failed == 6 and .skipped == 1' <<< "$CLI_OUTPUT" >/dev/null
 
 run_cli validate --json
 (( CLI_RC == 1 ))

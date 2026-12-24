@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Run `sonar export-diagnostic --output diagnostic.json` and attach the file below. It excludes the raw config, logs, domain/IP lists, addresses, hostname, and username.
+        If possible, run `sonar export-diagnostic --output diagnostic.json` and attach it below. It excludes the raw config, logs, domain/IP lists, addresses, hostname, and username.
+        If diagnostics cannot be collected, fill in the OS, zapret-sonar version, and the stage where the problem happens below; the diagnostic file is optional.
   - type: textarea
     id: problem
     attributes:
@@ -24,11 +25,32 @@ body:
         3. Observe ...
     validations:
       required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: Ubuntu Server 26.04, Arch Linux, Fedora 44, kernel version
+    validations:
+      required: true
+  - type: input
+    id: sonar_version
+    attributes:
+      label: zapret-sonar version
+      description: Output of `sonar --version`
+    validations:
+      required: true
+  - type: input
+    id: stage
+    attributes:
+      label: Failure stage
+      description: Where it fails, for example install, migrate, use, update, upgrade, doctor, check, rollback, uninstall
+    validations:
+      required: true
   - type: textarea
     id: diagnostic
     attributes:
       label: Diagnostic report
-      description: Attach diagnostic.json or paste its contents. Do not paste raw config, logs, or user lists.
+      description: Optional. Attach diagnostic.json or paste its contents. Do not paste raw config, logs, or user lists.
       render: json
     validations:
-      required: true
+      required: false

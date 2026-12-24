@@ -26,13 +26,17 @@ FLOWSEAL_VER="${FLOWSEAL_VER:-2.0.0}"
 ZAPRET_BASE="${ZAPRET_BASE:-/opt/zapret}"
 BIN_DEST="${BIN_DEST:-/usr/local/bin}"
 SERVICE_NAME="${SERVICE_NAME:-zapret}"
-MIGRATE_ZAPRET="${MIGRATE_ZAPRET:-0}"
 INSTALL_DRY_RUN=0
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAGING=""
 
+source "$SRC_DIR/lib/translate.sh"
 source "$SRC_DIR/lib/flowseal.sh"
+source "$SRC_DIR/lib/zconfig.sh"
+# Функции zconfig нужны установщику, но его переменные путей и guard не
+# должны протекать в вызывающую оболочку (например, в тесты source install.sh).
+unset ZF_ZAPRET_BASE ZF_ZAPRET_CONFIG _ZF_ZCONFIG_SH
 
 # Пути к распакованным исходникам. Через глобальные переменные, а не через
 # stdout функций: иначе прогресс-вывод попал бы в захватываемое значение.
@@ -44,6 +48,7 @@ INSTALL_LEGACY_FLOWSEAL=0
 INSTALL_CAN_REMOVE_LEGACY=0
 INSTALL_STARTED=0
 INSTALL_COMMITTED=0
+INSTALL_MUTATED=0
 INSTALL_HAD_BASE=0
 INSTALL_SERVICE_ACTIVE=0
 INSTALL_UNIT="/etc/systemd/system/$SERVICE_NAME.service"
@@ -80,38 +85,73 @@ backup_current_install() {
     done
     [[ ! -L "$INSTALL_UNIT" ]] || die "$INSTALL_UNIT не должен быть симлинком"
     [[ -f "$INSTALL_UNIT" ]] && cp -a "$INSTALL_UNIT" "$STAGING/rollback/service.unit"
-    [[ "$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)" == "active" ]] && INSTALL_SERVICE_ACTIVE=1
+    local svc_state
+    svc_state=$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)
+    case "$svc_state" in
+        active) INSTALL_SERVICE_ACTIVE=1 ;;
+        inactive|failed|unknown|'') INSTALL_SERVICE_ACTIVE=0 ;;
+        *) die "сервис $SERVICE_NAME в переходном состоянии: $svc_state; повторите позже" ;;
+    esac
     INSTALL_STARTED=1
 }
 
 rollback_install() {
-    (( INSTALL_STARTED && ! INSTALL_COMMITTED )) || return 0
+    (( INSTALL_STARTED && INSTALL_MUTATED && ! INSTALL_COMMITTED )) || return 0
+    local ok=1
     printf '\nошибка установки: восстанавливаю предыдущее состояние\n' >&2
-    systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
-    rm -rf "$ZAPRET_BASE"
+    if ! systemctl stop "$SERVICE_NAME" >/dev/null 2>&1; then
+        printf 'КРИТИЧНО: не удалось остановить сервис %s; файлы не откатываются\n' "$SERVICE_NAME" >&2
+        return 1
+    fi
+    rm -rf "$ZAPRET_BASE" || {
+        printf 'КРИТИЧНО: не удалось очистить %s перед откатом\n' "$ZAPRET_BASE" >&2
+        ok=0
+    }
     if (( INSTALL_HAD_BASE )); then
-        cp -a "$STAGING/rollback/zapret" "$ZAPRET_BASE" || printf 'КРИТИЧНО: не удалось восстановить %s\n' "$ZAPRET_BASE" >&2
+        cp -a "$STAGING/rollback/zapret" "$ZAPRET_BASE" || {
+            printf 'КРИТИЧНО: не удалось восстановить %s\n' "$ZAPRET_BASE" >&2
+            ok=0
+        }
     fi
     local name
     for name in "${INSTALL_LINKS[@]}"; do
-        rm -f "$BIN_DEST/$name"
+        rm -f "$BIN_DEST/$name" || ok=0
         if [[ -e "$STAGING/rollback/bin/$name" || -L "$STAGING/rollback/bin/$name" ]]; then
-            cp -a "$STAGING/rollback/bin/$name" "$BIN_DEST/$name" || printf 'КРИТИЧНО: не удалось восстановить %s\n' "$BIN_DEST/$name" >&2
+            cp -a "$STAGING/rollback/bin/$name" "$BIN_DEST/$name" || {
+                printf 'КРИТИЧНО: не удалось восстановить %s\n' "$BIN_DEST/$name" >&2
+                ok=0
+            }
         fi
     done
     if [[ -f "$STAGING/rollback/service.unit" ]]; then
-        cp -a "$STAGING/rollback/service.unit" "$INSTALL_UNIT" || printf 'КРИТИЧНО: не удалось восстановить %s\n' "$INSTALL_UNIT" >&2
+        cp -a "$STAGING/rollback/service.unit" "$INSTALL_UNIT" || {
+            printf 'КРИТИЧНО: не удалось восстановить %s\n' "$INSTALL_UNIT" >&2
+            ok=0
+        }
     else
-        rm -f "$INSTALL_UNIT"
+        rm -f "$INSTALL_UNIT" || ok=0
     fi
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    (( INSTALL_SERVICE_ACTIVE )) && systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || true
+    systemctl daemon-reload >/dev/null 2>&1 || ok=0
+    if (( INSTALL_SERVICE_ACTIVE )); then
+        systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || {
+            printf 'КРИТИЧНО: не удалось запустить сервис %s после отката\n' "$SERVICE_NAME" >&2
+            ok=0
+        }
+    fi
+    (( ok ))
 }
 
 cleanup() {
-    local rc=$?
-    (( rc == 0 )) || rollback_install
-    [[ -n "$STAGING" && -d "$STAGING" ]] && rm -rf "$STAGING"
+    local rc=$? keep=0
+    if (( rc != 0 )); then
+        if ! rollback_install; then
+            keep=1
+            printf 'КРИТИЧНО: откат завершился ошибкой; резервная копия сохранена в %s\n' "$STAGING" >&2
+        fi
+    fi
+    if (( ! keep )) && [[ -n "$STAGING" && -d "$STAGING" ]]; then
+        rm -rf "$STAGING"
+    fi
     return "$rc"
 }
 trap cleanup EXIT
@@ -145,25 +185,23 @@ unit_is_foreign() {
 }
 
 install_config_literal() {
-    local key="$1" line value
-    line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "$ZAPRET_BASE/config" 2>/dev/null | tail -1)
-    [[ -n "$line" ]] || return 2
-    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}=([^#[:space:]]+)([[:space:]]+#.*)?[[:space:]]*$ ]] || return 1
-    value="${BASH_REMATCH[2]}"
-    case "$value" in
-        \"*\") [[ "$value" == *\" && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
-        \'*\') [[ "$value" == *\' && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
+    zf_config_read_literal "$ZAPRET_BASE/config" "$1"
+}
+
+install_config_literal_or_default() {
+    local key="$1" default="$2" value rc=0
+    value=$(install_config_literal "$key") || rc=$?
+    case "$rc" in
+        0) printf '%s\n' "$value" ;;
+        2) printf '%s\n' "$default" ;;
+        *) return 1 ;;
     esac
-    [[ "$value" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
-    printf '%s\n' "$value"
 }
 
 install_effective_fwtype() {
-    local config="$ZAPRET_BASE/config" fwtype="" rc
-    if [[ -f "$config" ]] && ! grep -q '^# zapret-sonar-strategy: ' "$config"; then
-        set +e
-        fwtype=$(install_config_literal FWTYPE); rc=$?
-        set -e
+    local config="$ZAPRET_BASE/config" fwtype="" rc=0
+    if [[ -f "$config" ]]; then
+        fwtype=$(install_config_literal FWTYPE) || rc=$?
         case "$rc" in
             0) ;;
             2)
@@ -184,6 +222,20 @@ install_effective_fwtype() {
     esac
 }
 
+install_firewall_owner_matches() {
+    local config="$ZAPRET_BASE/config" marker="$ZAPRET_BASE/.zapret-sonar-firewall"
+    local fwtype qnum table expected
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    grep -q '^# zapret-sonar-strategy: ' "$config" || return 1
+    [[ -f "$marker" && ! -L "$marker" ]] || return 1
+    [[ "$EUID" -ne 0 || "$(stat -c %u "$marker" 2>/dev/null)" == 0 ]] || return 1
+    fwtype=$(install_config_literal FWTYPE) || return 1
+    qnum=$(install_config_literal_or_default QNUM 200) || return 1
+    table=$(install_config_literal_or_default ZAPRET_NFT_TABLE zapret) || return 1
+    expected=$(printf 'FWTYPE=%s\nQNUM=%s\nTABLE=%s' "$fwtype" "$qnum" "$table")
+    [[ "$(<"$marker")" == "$expected" ]]
+}
+
 install_kernel_at_least_4_16() {
     local release major minor
     release=$(uname -r)
@@ -192,6 +244,72 @@ install_kernel_at_least_4_16() {
     minor=${release%%.*}
     [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
     (( major > 4 || (major == 4 && minor >= 16) ))
+}
+
+link_is_ours() {
+    local link="$1" target="$2"
+    [[ -L "$link" ]] || return 1
+    [[ "$(readlink -m "$link")" == "$(readlink -m "$target")" ]]
+}
+
+check_command_links() {
+    local name target link dest="$ZAPRET_BASE/zapret-sonar"
+    for name in zapret-sonar zapret-sonar-tui; do
+        link="$BIN_DEST/$name"
+        target="$dest/$name"
+        if [[ -e "$link" || -L "$link" ]] && ! link_is_ours "$link" "$target"; then
+            die "команда $link уже занята другим файлом или ссылкой; установка отменена"
+        fi
+    done
+    for name in sonar sonar-tui; do
+        link="$BIN_DEST/$name"
+        [[ "$name" == sonar-tui ]] && target="$dest/zapret-sonar-tui" || target="$dest/zapret-sonar"
+        if [[ -e "$link" || -L "$link" ]] && ! link_is_ours "$link" "$target"; then
+            info "короткое имя $link уже занято — существующий файл не трогаю"
+        fi
+    done
+}
+
+# Проверка владения nft-таблицей выполняется до остановки сервиса: stop
+# удаляет цепочки zapret, оставляя таблицу и множества, поэтому проверять
+# структуру правил после stop уже нельзя.
+INSTALL_PREVIOUS_NFT_TABLE=""
+check_previous_nft_table() {
+    local fwtype="$1" old_table old_qnum tables
+    INSTALL_PREVIOUS_NFT_TABLE=""
+    [[ "$fwtype" == nftables ]] || return 0
+    command -v nft >/dev/null 2>&1 || return 0
+    old_table=$(install_config_literal_or_default ZAPRET_NFT_TABLE zapret) \
+        || die "не удалось определить ZAPRET_NFT_TABLE существующего конфига"
+    [[ "$old_table" =~ ^[A-Za-z0-9_.-]+$ ]] || die "некорректное имя ZAPRET_NFT_TABLE: $old_table"
+    tables=$(nft list tables 2>/dev/null) || die "не удалось прочитать nftables tables"
+    if grep -Fxq "table inet $old_table" <<< "$tables"; then
+        install_firewall_owner_matches \
+            || die "таблица nftables inet $old_table не принадлежит zapret-sonar (нет согласованного ownership marker); остановите сервис и удалите таблицу вручную, затем повторите установку"
+        old_qnum=$(install_config_literal_or_default QNUM 200) \
+            || die "не удалось определить QNUM существующего конфига"
+        zf_nft_table_is_owned "$old_table" "$old_qnum" \
+            || die "таблица nftables inet $old_table не распознана как управляемая zapret; удалите её вручную после остановки сервиса и повторите установку"
+        INSTALL_PREVIOUS_NFT_TABLE="$old_table"
+    fi
+}
+
+delete_previous_nft_table() {
+    local old_table="${1:-$INSTALL_PREVIOUS_NFT_TABLE}" old_qnum tables
+    [[ -n "$old_table" ]] || return 0
+    command -v nft >/dev/null 2>&1 || return 0
+    tables=$(nft list tables 2>/dev/null) || die "не удалось прочитать nftables tables"
+    grep -Fxq "table inet $old_table" <<< "$tables" || return 0
+    # Повторная проверка непосредственно перед удалением: таблица могла
+    # измениться между проверкой и остановкой сервиса.
+    install_firewall_owner_matches \
+        || die "ownership marker изменился перед удалением table inet $old_table; таблица не удалена"
+    old_qnum=$(install_config_literal_or_default QNUM 200) \
+        || die "не удалось определить QNUM существующего конфига"
+    zf_nft_table_is_owned "$old_table" "$old_qnum" \
+        || die "таблица nftables inet $old_table не подтверждена перед удалением"
+    nft delete table inet "$old_table" >/dev/null 2>&1 \
+        || die "не удалось удалить nftables table inet $old_table"
 }
 
 preflight() {
@@ -237,12 +355,11 @@ preflight() {
     case "$occ" in
         none|zapret-sonar) ;;
         zapret)
-            if [[ "$MIGRATE_ZAPRET" != 1 ]]; then
-                printf '\nВ %s установлена обычная zapret v1, не управляемая zapret-sonar.\n' "$ZAPRET_BASE" >&2
-                printf 'Для осознанной миграции повторите с MIGRATE_ZAPRET=1.\n' >&2
-                die "каталог занят: zapret v1"
-            fi
-            info "включена явная миграция существующей zapret v1"
+            printf '\nВ %s установлена неуправляемая zapret v1 (не zapret-sonar).\n' "$ZAPRET_BASE" >&2
+            printf 'Установщик не перезаписывает чужую установку. Сохраните её конфигурацию,\n' >&2
+            printf 'остановите и уберите её вручную, затем повторите ./install.sh.\n' >&2
+            printf 'Управляемая установка zapret-sonar 1.x переводится командой sudo sonar migrate.\n' >&2
+            die "каталог занят: zapret v1"
             ;;
         zapret-ng)
             printf '\nВ %s установлен zapret-ng (другой проект).\n' "$ZAPRET_BASE" >&2
@@ -263,6 +380,13 @@ preflight() {
         printf '  SERVICE_NAME=zapret-sonar ./install.sh\n' >&2
         die "имя сервиса занято: $SERVICE_NAME"
     fi
+    local svc_state
+    svc_state=$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)
+    case "$svc_state" in
+        active|inactive|failed|unknown|'') ;;
+        *) die "сервис $SERVICE_NAME в переходном состоянии: $svc_state; повторите позже" ;;
+    esac
+    check_command_links
 }
 
 detect_arch() {
@@ -286,7 +410,10 @@ fetch_zapret() {
     curl -fsSL --retry 2 -o "$STAGING/zapret2.tar.gz" "$url" || die "не скачался zapret2"
     curl -fsSL --retry 2 -o "$STAGING/sha256sum.txt" "$sums" || die "не скачался sha256sum.txt"
 
-    tar -xzf "$STAGING/zapret2.tar.gz" -C "$STAGING" || die "архив zapret2 не распаковался"
+    zf_validate_safe_archive "$STAGING/zapret2.tar.gz" \
+        || die "архив zapret2 содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
+    tar -xzf "$STAGING/zapret2.tar.gz" --no-same-owner --no-same-permissions -C "$STAGING" \
+        || die "архив zapret2 не распаковался"
     local root="$STAGING/zapret2-$ZAPRET_VER"
     [[ -d "$root" ]] || die "в архиве нет каталога zapret2-$ZAPRET_VER"
 
@@ -317,8 +444,11 @@ fetch_flowseal() {
     info "у релиза Flowseal нет sha256-файла — доверяем TLS"
     curl -fsSL --retry 2 -o "$STAGING/flowseal.tar.gz" "$url" || die "не скачались стратегии"
 
+    zf_validate_safe_archive "$STAGING/flowseal.tar.gz" \
+        || die "архив Flowseal содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
     mkdir -p "$STAGING/fs"
-    tar -xzf "$STAGING/flowseal.tar.gz" -C "$STAGING/fs" || die "архив Flowseal не распаковался"
+    tar -xzf "$STAGING/flowseal.tar.gz" --no-same-owner --no-same-permissions -C "$STAGING/fs" \
+        || die "архив Flowseal не распаковался"
 
     # В архиве возможен как корень с файлами, так и вложенный каталог.
     local root
@@ -351,16 +481,28 @@ install_zapret() {
 
     log "Установка zapret2 в $ZAPRET_BASE"
     mkdir -p "$ZAPRET_BASE"
-    # Убрать nft-таблицу прежнего поколения: иначе рядом с цепями zapret2
-    # останутся hook-цепи zapret v1 (дублирующий перехват).
-    if command -v nft >/dev/null 2>&1 && [[ "$(install_effective_fwtype 2>/dev/null || true)" == nftables ]]; then
-        local old_table
-        old_table=$(install_config_literal ZAPRET_NFT_TABLE 2>/dev/null || true)
-        old_table="${old_table:-zapret}"
-        if [[ "$old_table" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-            nft delete table inet "$old_table" >/dev/null 2>&1 || true
-        fi
+
+    local fwtype
+    fwtype=$(install_effective_fwtype)
+    # Владение таблицей проверяем до остановки сервиса, пока правила целы.
+    check_previous_nft_table "$fwtype"
+    local svc_state
+    svc_state=$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)
+    case "$svc_state" in
+        active) INSTALL_SERVICE_ACTIVE=1 ;;
+        inactive|failed|unknown|'') INSTALL_SERVICE_ACTIVE=0 ;;
+        *) die "сервис $SERVICE_NAME в переходном состоянии: $svc_state; повторите позже" ;;
+    esac
+    if (( INSTALL_SERVICE_ACTIVE )); then
+        info "останавливаю активный сервис $SERVICE_NAME на время переустановки"
+        systemctl stop "$SERVICE_NAME" || die "не удалось остановить сервис $SERVICE_NAME"
     fi
+    INSTALL_MUTATED=1
+
+    # Убрать nft-таблицу прежнего поколения: иначе рядом с цепями zapret2
+    # останутся hook-цепи zapret v1 (дублирующий перехват). Удаляем только
+    # подтверждённо нашу таблицу и только при фактическом backend nftables.
+    delete_previous_nft_table
     # zapret2 приходит на место zapret v1: убираем файлы, которых в zapret2
     # нет, чтобы не осталось смеси двух поколений.
     rm -rf "$ZAPRET_BASE/nfq" "$ZAPRET_BASE/tpws" "$ZAPRET_BASE/blockcheck.sh"
@@ -419,6 +561,11 @@ install_flowseal() {
 
     rm -rf "$stage"
     zf_prepare_flowseal_tree "$src" "$stage" "$old_lists" || die "не удалось подготовить набор Flowseal"
+    ZF_NFQWS="$ZAPRET_BASE/nfq2/nfqws2"
+    if ! zf_validate_flowseal_tree "$stage"; then
+        rm -rf "$stage"
+        die "новый набор Flowseal не прошёл проверку стратегий"
+    fi
     zf_activate_flowseal_tree "$stage" "$release" "$current" || die "не удалось активировать набор Flowseal"
     chown -R root:root "$release"
     zf_write_flowseal_metadata "$release" "$ZAPRET_BASE/.flowseal-releases" "$FLOWSEAL_VER" \
@@ -478,14 +625,28 @@ EOF
         ln -sfn "$old_app_target" "$dest/previous"
     fi
 
-    ln -sf "$dest/zapret-sonar" "$BIN_DEST/zapret-sonar"
-    ln -sf "$dest/zapret-sonar" "$BIN_DEST/sonar"
+    install_command_link() {
+        local name="$1" target="$2"
+        local link="$BIN_DEST/$name"
+        if [[ -e "$link" || -L "$link" ]]; then
+            link_is_ours "$link" "$target" || return 1
+            ln -sfn "$target" "$link"
+        else
+            ln -s "$target" "$link"
+        fi
+    }
+    install_command_link zapret-sonar "$dest/zapret-sonar" \
+        || die "команда $BIN_DEST/zapret-sonar уже занята другим файлом или ссылкой"
+    install_command_link sonar "$dest/zapret-sonar" \
+        || info "короткое имя $BIN_DEST/sonar уже занято — существующий файл не трогаю"
 
     # TUI ставится, только если рядом лежит и есть fzf: на headless-сервере
     # он бесполезен, а тянуть зависимость ради неиспользуемого файла незачем.
     if [[ -f "$SRC_DIR/zapret-sonar-tui" ]]; then
-        ln -sf "$dest/zapret-sonar-tui" "$BIN_DEST/zapret-sonar-tui"
-        ln -sf "$dest/zapret-sonar-tui" "$BIN_DEST/sonar-tui"
+        install_command_link zapret-sonar-tui "$dest/zapret-sonar-tui" \
+            || die "команда $BIN_DEST/zapret-sonar-tui уже занята другим файлом или ссылкой"
+        install_command_link sonar-tui "$dest/zapret-sonar-tui" \
+            || info "короткое имя $BIN_DEST/sonar-tui уже занято — существующий файл не трогаю"
         if command -v fzf >/dev/null 2>&1; then
             info "TUI: zapret-sonar-tui"
         else
@@ -513,12 +674,7 @@ install_unit() {
 }
 
 restore_security_contexts() {
-    command -v getenforce >/dev/null 2>&1 || return 0
-    [[ "$(getenforce 2>/dev/null || true)" != Disabled ]] || return 0
-    command -v restorecon >/dev/null 2>&1 \
-        || die "SELinux активен, но не найдена утилита restorecon (пакет policycoreutils)"
-    restorecon -R -x "$ZAPRET_BASE" \
-        && restorecon "$INSTALL_UNIT" \
+    zf_restore_security_contexts "$ZAPRET_BASE" "$INSTALL_UNIT" \
         || die "не удалось восстановить SELinux contexts установленных файлов"
 }
 

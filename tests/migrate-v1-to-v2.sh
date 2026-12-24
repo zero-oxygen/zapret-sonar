@@ -17,6 +17,7 @@ export ZF_SERVICE=zapret-migrate-test
 export ZF_MIGRATE_ZAPRET2_VERSION=v9.9.9
 export ZF_MIGRATE_FLOWSEAL_VERSION=2.9.9
 mkdir -p "$ZF_RUNTIME_DIR" "$ZF_SYSTEMD_DIR"
+no_match() { if grep -Eq -- "$1" "$2"; then printf 'FAIL: unexpected match %s in %s\n' "$1" "$2" >&2; exit 1; fi; }
 
 # --- Архивы upstream (заглушки) ----------------------------------------------
 zroot="$TEST_DIR/src/zapret2-v9.9.9"
@@ -111,6 +112,80 @@ EVENTS_LOG="$TEST_DIR/events.log"
 RELABEL_LOG="$TEST_DIR/restorecon.log"
 SELINUX_STATE=Disabled
 RESTORECON_RC=0
+NFT_MODE=empty
+nft() {
+    local args="$*"
+    case "$NFT_MODE" in
+        empty)
+            [[ "$args" == 'list tables' ]] || return 1
+            return 0
+            ;;
+        error) return 1 ;;
+        mismatch)
+            case "$args" in
+                'list tables') printf 'table inet zapret\n' ;;
+                'list table inet zapret') printf 'table inet zapret {\n    chain foreign {\n    }\n}\n' ;;
+                *) return 1 ;;
+            esac
+            ;;
+        owned)
+            case "$args" in
+                'list tables') printf 'table inet zapret\n' ;;
+                'list table inet zapret')
+                    cat <<'RULES'
+table inet zapret {
+    set zapret {
+    }
+    set nozapret {
+    }
+    chain postnat {
+        tcp dport 443 queue to 200
+        udp dport 443 queue to 200
+    }
+    chain prenat {
+        tcp dport 443 queue to 200
+        udp dport 443 queue to 200
+    }
+    chain predefrag_nfqws {
+    }
+}
+RULES
+                    ;;
+                'delete table inet zapret')
+                    printf 'nft delete table inet zapret\n' >> "$EVENTS_LOG"
+                    ;;
+                *) return 1 ;;
+            esac
+            ;;
+        ownedfail)
+            case "$args" in
+                'list tables') printf 'table inet zapret\n' ;;
+                'list table inet zapret')
+                    cat <<'RULES'
+table inet zapret {
+    set zapret {
+    }
+    set nozapret {
+    }
+    chain postnat {
+        tcp dport 443 queue to 200
+        udp dport 443 queue to 200
+    }
+    chain prenat {
+        tcp dport 443 queue to 200
+        udp dport 443 queue to 200
+    }
+    chain predefrag_nfqws {
+    }
+}
+RULES
+                    ;;
+                'delete table inet zapret') return 1 ;;
+                *) return 1 ;;
+            esac
+            ;;
+    esac
+}
 getenforce() { printf '%s\n' "$SELINUX_STATE"; }
 restorecon() {
     printf '%s\n' "$*" >> "$RELABEL_LOG"
@@ -119,14 +194,17 @@ restorecon() {
 }
 SYSTEMCTL_LOG="$TEST_DIR/systemctl.log"
 SYSTEMCTL_RESTART_RC="${SYSTEMCTL_RESTART_RC:-0}"
+SYSTEMCTL_STOP_RC="${SYSTEMCTL_STOP_RC:-0}"
+MIGRATE_SERVICE_STATE="${MIGRATE_SERVICE_STATE:-active}"
 systemctl() {
     printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
     printf 'systemctl %s\n' "$*" >> "$EVENTS_LOG"
     case "$1" in
-        is-active) printf 'active\n'; return 0 ;;
+        is-active) printf '%s\n' "$MIGRATE_SERVICE_STATE"; [[ "$MIGRATE_SERVICE_STATE" == active ]] ;;
         is-enabled) printf 'enabled\n'; return 0 ;;
         restart) return "$SYSTEMCTL_RESTART_RC" ;;
-        stop|start|daemon-reload|enable|disable) return 0 ;;
+        stop) return "$SYSTEMCTL_STOP_RC" ;;
+        start|daemon-reload|enable|disable) return 0 ;;
     esac
     return 0
 }
@@ -186,7 +264,7 @@ set -e
 [[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
 [[ -f "$base/zapret-sonar/marker" ]]
 grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
-! grep -q 'zapret2' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
+no_match 'zapret2' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
 printf 'PASS: failed service start restores the previous installation and unit\n'
 
 # 4. Активный сервис и прежняя стратегия, которой нет в новом наборе:
@@ -218,7 +296,7 @@ out=$(CURL_FAIL=1 cmd_migrate 2>&1); rc=$?
 set -e
 (( rc != 0 ))
 [[ "$out" == *'установка не изменялась'* ]]
-! grep -q '^stop' "$SYSTEMCTL_LOG"
+no_match '^stop' "$SYSTEMCTL_LOG"
 [[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
 [[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
 grep -q 'legacy-unit-sentinel' "$ZF_SYSTEMD_DIR/$ZF_SERVICE.service"
@@ -305,6 +383,113 @@ set -e
 unset -f command
 (( rc != 0 ))
 [[ "$out" == *restorecon* ]]
-! grep -q '^stop' "$SYSTEMCTL_LOG"
+no_match '^stop' "$SYSTEMCTL_LOG"
 [[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
 printf 'PASS: missing restorecon aborts migration before touching the installation\n'
+
+# 11. Чужая/неподтверждённая nft-таблица: миграция отменяется до остановки сервиса.
+make_legacy_base "$base"
+printf 'QNUM=200\n' >> "$base/config"
+printf 'FWTYPE=nftables\nQNUM=201\nTABLE=zapret\n' > "$base/.zapret-sonar-firewall"
+NFT_MODE=owned
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'не принадлежит zapret-sonar'* ]]
+no_match '^stop' "$SYSTEMCTL_LOG"
+no_match '^nft delete' "$EVENTS_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+printf 'PASS: foreign nft table aborts migration before mutating the installation\n'
+
+# 12. Подтверждённо своя nft-таблица удаляется только после остановки сервиса.
+make_legacy_base "$base"
+NFT_MODE=owned
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+( zf_do_migrate ) > "$TEST_DIR/migrate-owned.out" 2>&1 \
+    || { cat "$TEST_DIR/migrate-owned.out" >&2; exit 1; }
+stop_line=$(grep -n '^systemctl stop' "$EVENTS_LOG" | head -1 | cut -d: -f1)
+delete_line=$(grep -n '^nft delete' "$EVENTS_LOG" | head -1 | cut -d: -f1)
+[[ -n "$stop_line" && -n "$delete_line" && "$stop_line" -lt "$delete_line" ]]
+[[ -x "$base/nfq2/nfqws2" ]]
+printf 'PASS: owned nft table is deleted only after stopping the managed service\n'
+
+# 13. Backend iptables: nft-таблица с тем же именем не трогается.
+make_legacy_base "$base"
+sed -i 's/^FWTYPE=nftables$/FWTYPE=iptables/' "$base/config"
+printf 'FWTYPE=iptables\nQNUM=200\nTABLE=zapret\n' > "$base/.zapret-sonar-firewall"
+NFT_MODE=owned
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+( zf_do_migrate ) > "$TEST_DIR/migrate-iptables.out" 2>&1 \
+    || { cat "$TEST_DIR/migrate-iptables.out" >&2; exit 1; }
+no_match '^nft delete' "$EVENTS_LOG"
+grep -q '^FWTYPE=iptables$' "$base/config"
+printf 'PASS: nft table is not deleted when the managed backend is iptables\n'
+
+# 14. Ошибка чтения nftables отменяет миграцию до остановки сервиса.
+make_legacy_base "$base"
+NFT_MODE=error
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'не удалось прочитать nftables tables'* ]]
+no_match '^stop' "$SYSTEMCTL_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+printf 'PASS: nftables read error aborts migration before touching the installation\n'
+
+# 15. Ошибка остановки сервиса: миграция отменяется до удаления таблицы и файлов.
+make_legacy_base "$base"
+NFT_MODE=owned
+SYSTEMCTL_STOP_RC=1
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+SYSTEMCTL_STOP_RC=0
+(( rc != 0 ))
+[[ "$out" == *'не удалось остановить сервис'* ]]
+no_match '^nft delete' "$EVENTS_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+[[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
+printf 'PASS: failed service stop aborts migration before deleting the nft table\n'
+
+# 16. Ошибка удаления nft-таблицы: файлы не заменяются.
+make_legacy_base "$base"
+NFT_MODE=ownedfail
+SYSTEMCTL_STOP_RC=0
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'не удалось удалить nftables table'* ]]
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+[[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
+printf 'PASS: nft delete failure aborts migration before replacing files\n'
+
+# 17. Переходное состояние сервиса: миграция отменяется до изменений.
+make_legacy_base "$base"
+MIGRATE_SERVICE_STATE=activating
+SYSTEMCTL_STOP_RC=0
+SYSTEMCTL_RESTART_RC=0
+: > "$EVENTS_LOG"; : > "$SYSTEMCTL_LOG"
+set +e
+out=$(cmd_migrate 2>&1); rc=$?
+set -e
+MIGRATE_SERVICE_STATE=active
+(( rc != 0 ))
+[[ "$out" == *'в переходном состоянии'* ]]
+no_match '^stop' "$SYSTEMCTL_LOG"
+no_match '^nft delete' "$EVENTS_LOG"
+[[ -x "$base/nfq/nfqws" && ! -e "$base/nfq2/nfqws2" ]]
+[[ "$(sha256sum "$base/config")" == "$old_config_sha" ]]
+printf 'PASS: transitional service state aborts migration before changes\n'

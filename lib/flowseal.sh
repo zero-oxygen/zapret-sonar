@@ -40,16 +40,73 @@ zf_flowseal_tree_major() {
     return 1
 }
 
+# zf_validate_safe_archive ARCHIVE — проверить состав .tar.gz до распаковки:
+# только обычные файлы и каталоги, без абсолютных путей, .. и ссылок.
+zf_validate_safe_archive() {
+    local archive="$1" names listing line
+    [[ -f "$archive" && ! -L "$archive" ]] || return 1
+    names=$(tar -tzf "$archive" 2>/dev/null) || return 1
+    [[ -n "$names" ]] || return 1
+    grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "$names" && return 1
+    listing=$(tar -tvzf "$archive" 2>/dev/null) || return 1
+    [[ -n "$listing" ]] || return 1
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        case "${line:0:1}" in
+            -|d) ;;
+            *) return 1 ;;
+        esac
+    done <<< "$listing"
+    return 0
+}
+
+_zf_flowseal_regular_dir() {
+    local dir="$1" entry
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+    while IFS= read -r -d '' entry; do
+        [[ -f "$entry" && ! -L "$entry" ]] || return 1
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+    return 0
+}
+
+# zf_validate_flowseal_tree TREE — проверить стратегии и ссылки через
+# трансляцию и nfqws2 --dry-run. Требует ZF_NFQWS и функции translate.sh.
+zf_validate_flowseal_tree() {
+    local tree="$1" strategy file missing
+    local strategies="$tree/strategies" bin="$tree/bin" lists="$tree/lists" lua="$tree/lua"
+    [[ -d "$tree" && ! -L "$tree" ]] || return 1
+    [[ -d "$strategies" && -d "$bin" && -d "$lists" && -d "$lua" ]] || return 1
+    while IFS= read -r strategy; do
+        [[ -n "$strategy" ]] || continue
+        zf_translate "$strategies/$strategy" "$bin" "$lists" off >/dev/null 2>&1 || return 1
+        missing=0
+        while IFS= read -r file; do
+            [[ -z "$file" || -e "$file" ]] || missing=1
+        done < <(zf_referenced_files)
+        (( missing == 0 )) || return 1
+        zf_verify "$ZF_NFQWS" >/dev/null 2>&1 || return 1
+    done < <(find "$strategies" -maxdepth 1 -name '*.bat' -not -name 'service*' -printf '%f\n' 2>/dev/null | sort -V)
+}
+
 zf_prepare_flowseal_tree() {
     local src="$1" dest="$2" old_lists="${3:-}"
     local sdir="$dest/strategies" bdir="$dest/bin" ldir="$dest/lists" luadir="$dest/lua"
     local file name count=0
 
-    [[ -d "$src/bin" && -d "$src/lists" && -d "$src/lua" ]] || return 1
+    [[ -d "$src" && ! -L "$src" ]] || return 1
+    _zf_flowseal_regular_dir "$src/bin" || return 1
+    _zf_flowseal_regular_dir "$src/lists" || return 1
+    _zf_flowseal_regular_dir "$src/lua" || return 1
+    for file in "$src"/*.bat; do
+        if [[ -e "$file" || -L "$file" ]]; then
+            [[ -f "$file" && ! -L "$file" ]] || return 1
+        fi
+    done
     mkdir -p "$sdir" "$bdir" "$ldir" "$luadir" || return 1
 
     for file in "$src"/*.bat; do
-        [[ -f "$file" ]] || continue
+        [[ -e "$file" || -L "$file" ]] || continue
+        [[ -f "$file" && ! -L "$file" ]] || return 1
         name=$(basename "$file")
         [[ "$name" =~ ^(service|service_remove|install_service)\.bat$ ]] && continue
         install -m 644 "$file" "$sdir/" || return 1
@@ -58,26 +115,29 @@ zf_prepare_flowseal_tree() {
     (( count > 0 )) || return 1
 
     for file in "$src/bin"/*.bin; do
-        [[ -f "$file" ]] || continue
+        [[ -e "$file" || -L "$file" ]] || continue
+        [[ -f "$file" && ! -L "$file" ]] || return 1
         install -m 644 "$file" "$bdir/" || return 1
     done
     find "$bdir" -maxdepth 1 -name '*.bin' -print -quit | grep -q . || return 1
 
     for file in "$src/lists"/*; do
-        [[ -f "$file" ]] || continue
+        [[ -e "$file" || -L "$file" ]] || continue
+        [[ -f "$file" && ! -L "$file" ]] || return 1
         install -m 644 "$file" "$ldir/" || return 1
     done
 
     # Lua-профили zapret2: blobs.lua, zapret-lib.lua, zapret-antidpi.lua и др.
     for file in "$src/lua"/*.lua; do
-        [[ -f "$file" ]] || continue
+        [[ -e "$file" || -L "$file" ]] || continue
+        [[ -f "$file" && ! -L "$file" ]] || return 1
         install -m 644 "$file" "$luadir/" || return 1
     done
     find "$luadir" -maxdepth 1 -name '*.lua' -print -quit | grep -q . || return 1
 
-    if [[ -d "$old_lists" ]]; then
+    if [[ -d "$old_lists" && ! -L "$old_lists" ]]; then
         for file in "$old_lists"/*-user.txt; do
-            [[ -f "$file" ]] || continue
+            [[ -f "$file" && ! -L "$file" ]] || continue
             install -m 644 "$file" "$ldir/" || return 1
         done
 

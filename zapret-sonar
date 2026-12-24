@@ -83,22 +83,6 @@ zf_resolve_strategy() {
     return 1
 }
 
-zf_validate_flowseal_tree() {
-    local tree="$1" strategy file missing
-    local strategies="$tree/strategies" bin="$tree/bin" lists="$tree/lists" lua="$tree/lua"
-    [[ -d "$strategies" && -d "$bin" && -d "$lists" && -d "$lua" ]] || return 1
-    while IFS= read -r strategy; do
-        [[ -n "$strategy" ]] || continue
-        zf_translate "$strategies/$strategy" "$bin" "$lists" off >/dev/null 2>&1 || return 1
-        missing=0
-        while IFS= read -r file; do
-            [[ -z "$file" || -e "$file" ]] || missing=1
-        done < <(zf_referenced_files)
-        (( missing == 0 )) || return 1
-        zf_verify "$ZF_NFQWS" >/dev/null 2>&1 || return 1
-    done < <(find "$strategies" -maxdepth 1 -name '*.bat' -not -name 'service*' -printf '%f\n' 2>/dev/null | sort -V)
-}
-
 _zf_validate_strategy() {
     local strategy="$1" strategies="$2" bin="$3" lists="$4" file
     ZF_VALIDATE_STAGE=""; ZF_VALIDATE_REASON=""; ZF_VALIDATE_REFERENCE=""
@@ -255,24 +239,12 @@ _zf_flowseal_ver_file() { printf '%s/.flowseal-version\n' "$ZF_ZAPRET_BASE"; }
 _zf_nfqws_version() { "$ZF_NFQWS" --version 2>&1 | head -1; }
 
 _zf_config_literal() {
-    local key="$1" line value
-    line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "$ZF_ZAPRET_CONFIG" 2>/dev/null | tail -1)
-    [[ -n "$line" ]] || return 2
-    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}=([^#[:space:]]+)([[:space:]]+#.*)?[[:space:]]*$ ]] || return 1
-    value="${BASH_REMATCH[2]}"
-    case "$value" in
-        \"*\") [[ "$value" == *\" && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
-        \'*\') [[ "$value" == *\' && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
-    esac
-    [[ "$value" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
-    printf '%s\n' "$value"
+    zf_config_read_literal "$ZF_ZAPRET_CONFIG" "$1"
 }
 
 _zf_config_literal_or_default() {
-    local key="$1" default="$2" value rc
-    set +e
-    value=$(_zf_config_literal "$key"); rc=$?
-    set -e
+    local key="$1" default="$2" value rc=0
+    value=$(_zf_config_literal "$key") || rc=$?
     case "$rc" in
         0) printf '%s\n' "$value" ;;
         2) printf '%s\n' "$default" ;;
@@ -1290,16 +1262,18 @@ cmd_update() {
     local latest; latest=$(_zf_github_latest_tag "Flowseal/zapret-discord-youtube" | tr -d '[:space:]')
     latest="${latest#v}"
     if [[ -z "$latest" ]]; then
-        printf '  не удалось получить версию — обновляю без проверки\n'
-    else
-        printf '  последняя: %s\n' "$latest"
-        if (( force == 0 )) && [[ -n "$cur" ]] && ! _zf_version_is_newer "$latest" "$cur"; then
-            printf 'уже актуально\n'
-            return 0
-        fi
-        if [[ "$latest" =~ ^[0-9]+([.][0-9]+)*$ ]] && ! zf_flowseal_version_supported "$latest"; then
-            die "Flowseal $latest несовместим с zapret-sonar $ZF_VERSION: поддерживается Flowseal $ZF_FLOWSEAL_SUPPORTED_MAJOR.x (текущий backend); обновление отменено, текущий набор не тронут"
-        fi
+        die "не удалось получить версию Flowseal с GitHub; обновление отменено, текущий набор не тронут"
+    fi
+    printf '  последняя: %s\n' "$latest"
+    if (( force == 0 )) && [[ -n "$cur" ]] && ! _zf_version_is_newer "$latest" "$cur"; then
+        printf 'уже актуально\n'
+        return 0
+    fi
+    if [[ ! "$latest" =~ ^[0-9]+([.][0-9]+)*$ ]]; then
+        die "некорректная версия Flowseal с GitHub: $latest (обновление отменено)"
+    fi
+    if ! zf_flowseal_version_supported "$latest"; then
+        die "Flowseal $latest несовместим с zapret-sonar $ZF_VERSION: поддерживается Flowseal $ZF_FLOWSEAL_SUPPORTED_MAJOR.x (текущий backend); обновление отменено, текущий набор не тронут"
     fi
 
     local tmp_dir url
@@ -1307,23 +1281,17 @@ cmd_update() {
     # shellcheck disable=SC2064
     trap "rm -rf '$tmp_dir'" EXIT
 
-    if [[ -n "$latest" ]]; then
-        url="https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/$latest.tar.gz"
-    else
-        url="https://github.com/flowseal/zapret-discord-youtube/archive/refs/heads/main.zip"
-    fi
+    url="https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/$latest.tar.gz"
 
-    printf 'Скачивание %s...\n' "${latest:-main branch}"
+    printf 'Скачивание %s...\n' "$latest"
     if ! curl -fsSL -m 60 -o "$tmp_dir/flowseal.archive" "$url"; then
         die "не удалось скачать архив с GitHub (возможно 404 — релиз недоступен)"
     fi
 
-    # Релизы — .tar.gz, main branch — .zip. Пробуем оба.
-    if ! tar -xzf "$tmp_dir/flowseal.archive" -C "$tmp_dir" 2>/dev/null; then
-        if ! unzip -q "$tmp_dir/flowseal.archive" -d "$tmp_dir" 2>/dev/null; then
-            die "ошибка распаковки архива"
-        fi
-    fi
+    zf_validate_safe_archive "$tmp_dir/flowseal.archive" \
+        || die "архив Flowseal содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
+    tar -xzf "$tmp_dir/flowseal.archive" --no-same-owner --no-same-permissions -C "$tmp_dir" \
+        || die "ошибка распаковки архива"
 
     local src_dir
     src_dir=$(find "$tmp_dir" -maxdepth 2 -name 'general*.bat' -printf '%h\n' 2>/dev/null | head -1)
@@ -1340,7 +1308,7 @@ cmd_update() {
     local old_lists="$ZF_LISTS_DIR"
     local stage="$ZF_ZAPRET_BASE/.flowseal-stage.$$"
     local release
-    release="$ZF_ZAPRET_BASE/.flowseal-releases/${latest:-main}-$(date +%s)-$$"
+    release="$ZF_ZAPRET_BASE/.flowseal-releases/$latest-$(date +%s)-$$"
     rm -rf "$stage"
     zf_prepare_flowseal_tree "$src_dir" "$stage" "$old_lists" \
         || die "не удалось подготовить новый набор Flowseal"
@@ -1364,27 +1332,90 @@ cmd_update() {
         zf_write_flowseal_metadata "$ZF_ZAPRET_BASE/$old_target" "$ZF_ZAPRET_BASE/.flowseal-releases" "${old_version#v}" \
             || die "не удалось записать metadata предыдущего Flowseal release"
     fi
+    local service_was_active=0 service_state
+    service_state=$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)
+    case "$service_state" in
+        active) service_was_active=1 ;;
+        inactive|failed|unknown|'') ;;
+        *) die "сервис находится в переходном состоянии: $service_state; повторите позже" ;;
+    esac
+    # Точные копии конфига и ownership marker: откат не должен заново
+    # рендерить стратегию (это могло бы изменить локальные параметры).
+    local update_preserve="$tmp_dir/preserve"
+    mkdir -p "$update_preserve" || die "не удалось создать каталог сохранения"
+    local update_marker had_config=0 had_marker=0
+    update_marker=$(_zf_firewall_owner_file)
+    if [[ -e "$ZF_ZAPRET_CONFIG" || -L "$ZF_ZAPRET_CONFIG" ]]; then
+        cp -a "$ZF_ZAPRET_CONFIG" "$update_preserve/config" || die "не удалось сохранить текущий конфиг"
+        had_config=1
+    fi
+    if [[ -e "$update_marker" || -L "$update_marker" ]]; then
+        cp -a "$update_marker" "$update_preserve/firewall" || die "не удалось сохранить ownership marker"
+        had_marker=1
+    fi
+    _zf_update_apply() {
+        local name="$1" gf_arg="$2" ips_arg="$3"
+        if (( service_was_active )); then
+            cmd_apply "$name" "$gf_arg" "$ips_arg"
+        else
+            cmd_render "$name" "$gf_arg" "$ips_arg"
+        fi
+    }
+    _zf_update_restore_one() {
+        local src="$1" dest="$2"
+        rm -f "$dest" || return 1
+        cp -a "$src" "$dest"
+    }
+    _zf_update_restore_config() {
+        local ok=1
+        if (( had_config )); then
+            _zf_update_restore_one "$update_preserve/config" "$ZF_ZAPRET_CONFIG" || ok=0
+        else
+            rm -f "$ZF_ZAPRET_CONFIG" || ok=0
+        fi
+        if (( had_marker )); then
+            _zf_update_restore_one "$update_preserve/firewall" "$update_marker" || ok=0
+        else
+            rm -f "$update_marker" || ok=0
+        fi
+        (( ok ))
+    }
+    _zf_update_restore_version() {
+        local tmp=""
+        if [[ -n "$old_version" ]]; then
+            tmp=$(mktemp "$ZF_ZAPRET_BASE/.flowseal-version.restore.XXXXXX") || return 1
+            if ! printf '%s\n' "$old_version" > "$tmp" \
+                || ! chmod 644 "$tmp" \
+                || ! mv -Tf "$tmp" "$(_zf_flowseal_ver_file)"; then
+                rm -f "$tmp"
+                return 1
+            fi
+        else
+            rm -f "$(_zf_flowseal_ver_file)" || return 1
+        fi
+    }
     local update_pending=0 update_committed=0 cur_strat="" gf="off" ips="none"
     # Signal traps pass the optional signal name.
     # shellcheck disable=SC2120
     _zf_update_rollback() {
         local signal="${1:-}"
-        local restore_ok=1
+        local restore_ok=1 tree_ok=1
         if (( update_pending && ! update_committed )); then
             if [[ -n "$old_target" ]] && zf_restore_flowseal_tree "$current" "$old_target"; then
                 ZF_STRATEGIES_DIR="$current/strategies"
                 ZF_BIN_DIR="$current/bin"
                 ZF_LISTS_DIR="$current/lists"
-                if [[ -n "$cur_strat" ]] && ! cmd_apply "$cur_strat" "$gf" "$ips" >/dev/null 2>&1; then restore_ok=0; fi
             else
+                tree_ok=0
                 restore_ok=0
             fi
-            if [[ -d "$release" ]] && ! zf_remove_flowseal_release "$ZF_ZAPRET_BASE/.flowseal-releases" "$release" >/dev/null 2>&1; then restore_ok=0; fi
-            if [[ -n "$old_version" ]]; then
-                printf '%s\n' "$old_version" > "$(_zf_flowseal_ver_file)" || restore_ok=0
-            else
-                rm -f "$(_zf_flowseal_ver_file)" || restore_ok=0
+            _zf_update_restore_config || restore_ok=0
+            if (( tree_ok && service_was_active )); then
+                systemctl restart "$ZF_SERVICE" >/dev/null 2>&1 || restore_ok=0
             fi
+            if (( tree_ok )) && [[ -d "$release" ]] \
+                && ! zf_remove_flowseal_release "$ZF_ZAPRET_BASE/.flowseal-releases" "$release" >/dev/null 2>&1; then restore_ok=0; fi
+            _zf_update_restore_version || restore_ok=0
         fi
         if [[ -n "$signal" ]]; then
             (( restore_ok )) || printf 'КРИТИЧНО: обновление прервано, прежнее состояние восстановлено не полностью\n' >&2
@@ -1402,7 +1433,7 @@ cmd_update() {
     ZF_BIN_DIR="$ZF_ZAPRET_BASE/flowseal-current/bin"
     ZF_LISTS_DIR="$ZF_ZAPRET_BASE/flowseal-current/lists"
     chown -R root:root "$release"
-    if ! zf_write_flowseal_metadata "$release" "$ZF_ZAPRET_BASE/.flowseal-releases" "${latest:-main}"; then
+    if ! zf_write_flowseal_metadata "$release" "$ZF_ZAPRET_BASE/.flowseal-releases" "$latest"; then
         _zf_update_rollback || true
         die "не удалось записать metadata Flowseal release; предыдущий набор восстановлен"
     fi
@@ -1414,28 +1445,43 @@ cmd_update() {
         gf=$(zf_state gamefilter); gf="${gf:-off}"
         ips=$(zf_ipset_mode "$ZF_LISTS_DIR")
         printf 'Пересборка конфига (%s)...\n' "$cur_strat"
-        if [[ ! -f "$ZF_STRATEGIES_DIR/$cur_strat" ]] || ! cmd_apply "$cur_strat" "$gf" "$ips"; then
+        if [[ ! -f "$ZF_STRATEGIES_DIR/$cur_strat" ]] || ! _zf_update_apply "$cur_strat" "$gf" "$ips"; then
             if [[ -z "$old_target" ]] || ! zf_restore_flowseal_tree "$current" "$old_target"; then
                 die "обновление не применилось, автоматический откат набора Flowseal не удался"
             fi
             ZF_STRATEGIES_DIR="$current/strategies"
             ZF_BIN_DIR="$current/bin"
             ZF_LISTS_DIR="$current/lists"
-            if ! cmd_apply "$cur_strat" "$gf" "$ips" >/dev/null 2>&1; then
-                die "старый набор Flowseal возвращён, но рабочий конфиг/сервис восстановить не удалось"
+            _zf_update_restore_config \
+                || die "старый набор Flowseal возвращён, но прежний конфиг восстановить не удалось"
+            if (( service_was_active )); then
+                systemctl restart "$ZF_SERVICE" >/dev/null 2>&1 \
+                    || die "старый набор Flowseal возвращён, но сервис не перезапущен с прежним конфигом"
             fi
             zf_remove_flowseal_release "$ZF_ZAPRET_BASE/.flowseal-releases" "$release" \
                 || die "старый набор восстановлен, но не удалось удалить нерабочий snapshot"
-            [[ -n "$old_version" ]] && printf '%s\n' "$old_version" > "$(_zf_flowseal_ver_file)"
+            _zf_update_restore_version \
+                || die "старый набор восстановлен, но не удалось восстановить версию Flowseal"
             die "не удалось применить активную стратегию, старый набор Flowseal восстановлен"
         fi
     fi
 
-    local version_tmp
-    version_tmp=$(mktemp "$ZF_ZAPRET_BASE/.flowseal-version.XXXXXX") || die "не удалось записать версию Flowseal"
-    printf '%s\n' "${latest:-main}" > "$version_tmp"
-    chmod 644 "$version_tmp" && mv -f "$version_tmp" "$(_zf_flowseal_ver_file)" \
-        || { rm -f "$version_tmp"; _zf_update_rollback; die "не удалось зафиксировать версию Flowseal"; }
+    local version_tmp=""
+    if ! version_tmp=$(mktemp "$ZF_ZAPRET_BASE/.flowseal-version.XXXXXX"); then
+        if ! _zf_update_rollback; then
+            printf 'КРИТИЧНО: обновление не записало версию, прежнее состояние восстановлено не полностью\n' >&2
+        fi
+        die "не удалось записать версию Flowseal; предыдущий набор восстановлен"
+    fi
+    if ! printf '%s\n' "$latest" > "$version_tmp" \
+        || ! chmod 644 "$version_tmp" \
+        || ! mv -Tf "$version_tmp" "$(_zf_flowseal_ver_file)"; then
+        rm -f "$version_tmp"
+        if ! _zf_update_rollback; then
+            printf 'КРИТИЧНО: обновление не зафиксировало версию, прежнее состояние восстановлено не полностью\n' >&2
+        fi
+        die "не удалось зафиксировать версию Flowseal; предыдущий набор восстановлен"
+    fi
     update_committed=1
     trap - INT TERM HUP
 
@@ -1444,9 +1490,7 @@ cmd_update() {
         || die "обновление применено, но не удалось очистить старые snapshots"
     _zf_invalidate_update_caches
 
-    printf '\nОбновление Flowseal завершено'
-    [[ -n "$latest" ]] && printf ' (версия %s)' "$latest"
-    printf '.\n'
+    printf '\nОбновление Flowseal завершено (версия %s).\n' "$latest"
 }
 
 cmd_snapshots() {
@@ -1556,7 +1600,7 @@ cmd_rollback() {
     local version_tmp
     version_tmp=$(mktemp "$ZF_ZAPRET_BASE/.flowseal-version.XXXXXX") || { _zf_rollback_restore_original; die "не удалось записать версию snapshot"; }
     printf '%s\n' "$new_version" > "$version_tmp"
-    chmod 644 "$version_tmp" && mv -f "$version_tmp" "$(_zf_flowseal_ver_file)" \
+    chmod 644 "$version_tmp" && mv -Tf "$version_tmp" "$(_zf_flowseal_ver_file)" \
         || { rm -f "$version_tmp"; _zf_rollback_restore_original; die "не удалось записать версию snapshot; исходное состояние восстановлено"; }
     trap - INT TERM HUP
     zf_prune_flowseal_releases "$releases" "$target" "$current_target" || die "snapshot применён, но pruning завершился ошибкой"
@@ -1614,6 +1658,9 @@ cmd_self_update() {
         printf 'zapret-sonar уже актуален (%s)\n' "$ZF_VERSION"
         return 0
     fi
+    if zf_selinux_active && ! command -v restorecon >/dev/null 2>&1; then
+        die "SELinux активен, но не найдена утилита restorecon (пакет policycoreutils); обновление отменено"
+    fi
     local tmp asset sums_url asset_url expected_sha release_id release_dir old_target=""
     tmp=$(mktemp -d) || die "не удалось создать временную директорию"
     # shellcheck disable=SC2064
@@ -1646,6 +1693,10 @@ cmd_self_update() {
     chmod 755 "$release_dir/zapret-sonar" "$release_dir/zapret-sonar-tui"
     chmod 644 "$release_dir/RELEASE" "$release_dir/lib/"*.sh
     chown -R root:root "$release_dir"
+    if ! zf_restore_security_contexts "$release_dir"; then
+        rm -rf -- "$release_dir"
+        die "не удалось восстановить SELinux contexts нового release; предыдущая версия не изменена"
+    fi
     local version_out
     if ! version_out=$(ZF_LIBRARY_MODE=0 ZF_INSTALL_ROOT="$ZF_INSTALL_ROOT" "$release_dir/zapret-sonar" --version) \
         || ! grep -qx "zapret-sonar $version" <<< "$version_out"; then
@@ -1758,7 +1809,10 @@ cmd_do_upgrade() {
         die "не скачался sha256sum.txt"
     fi
 
-    tar -xzf "$tmp_dir/zapret2.tar.gz" -C "$tmp_dir" || die "архив zapret2 не распаковался"
+    zf_validate_safe_archive "$tmp_dir/zapret2.tar.gz" \
+        || die "архив zapret2 содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
+    tar -xzf "$tmp_dir/zapret2.tar.gz" --no-same-owner --no-same-permissions -C "$tmp_dir" \
+        || die "архив zapret2 не распаковался"
     local root="$tmp_dir/zapret2-$latest"
     [[ -d "$root" ]] || die "в архиве нет каталога zapret2-$latest"
 
@@ -1785,33 +1839,92 @@ cmd_do_upgrade() {
         *) die "сервис находится в переходном состоянии: $service_state; повторите позже" ;;
     esac
 
+    # Проверяем наличие restorecon до остановки сервиса и любых изменений.
+    if zf_selinux_active && ! command -v restorecon >/dev/null 2>&1; then
+        die "SELinux активен, но не найдена утилита restorecon (пакет policycoreutils); обновление отменено"
+    fi
+
     # Список того, чем владеет дистрибутив zapret2 в ZAPRET_BASE. Всё
     # остальное (config, flowseal-*, zapret-sonar, служебные маркеры) не
     # трогаем.
     local -a engine_items=(binaries blockcheck2.d blockcheck2.sh common config.default
         docs files init.d install_bin.sh install_easy.sh install_prereq.sh
         ip2net ipset lua Makefile mdig nfq2 uninstall_easy.sh)
-    local -a had_items=() item
-    for item in "${engine_items[@]}"; do
-        [[ -e "$ZF_ZAPRET_BASE/$item" ]] && had_items+=("$item")
+    local -a upstream_top=() item
+    while IFS= read -r item; do
+        [[ -n "$item" ]] && upstream_top+=("$item")
+    done < <(cd "$root" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+    for item in "${upstream_top[@]}"; do
+        [[ " ${engine_items[*]} " == *" $item "* ]] && continue
+        case "$item" in
+            config|config.orig|.zapret-sonar-firewall|.flowseal-version|flowseal-current|\
+            .flowseal-releases|zapret-sonar|.bak|.flowseal-*) continue ;;
+        esac
+        if [[ -e "$ZF_ZAPRET_BASE/$item" || -L "$ZF_ZAPRET_BASE/$item" ]]; then
+            die "новый релиз zapret2 содержит $item, конфликтующий с локальным файлом вне списка движка; обновление отменено"
+        fi
     done
 
+    # Полный снимок рабочего дерева до изменений (кроме крупных/чужих
+    # каталогов): откат восстанавливает и локальные файлы, и точный custom.d.
     local bak_dir="$ZF_ZAPRET_BASE/.bak"
     mkdir -p "$bak_dir" || die "не удалось создать каталог отката"
-    rm -f "$bak_dir/engine.tgz"
-    ( cd "$ZF_ZAPRET_BASE" && tar -czf "$bak_dir/engine.tgz" "${had_items[@]}" ) \
+    local snapshot="$bak_dir/engine.tgz"
+    rm -f "$snapshot"
+    ( cd "$ZF_ZAPRET_BASE" && tar -czf "$snapshot" \
+        --exclude='./.bak' --exclude='./zapret-sonar' --exclude='./.flowseal-releases' . ) \
         || die "не удалось сохранить дерево движка для отката"
 
-    _zf_restore_engine() {
-        local restore_ok=1
-        ( cd "$ZF_ZAPRET_BASE" && tar -xzf "$bak_dir/engine.tgz" ) || restore_ok=0
-        # Убрать элементы, которых до обновления не было.
-        local it
-        for it in "${engine_items[@]}"; do
-            [[ " ${had_items[*]} " == *" $it "* ]] && continue
-            rm -rf "${ZF_ZAPRET_BASE:?}/$it" || restore_ok=0
+    # Управляемые файлы и локальный custom.d не должны пострадать от
+    # распаковки нового upstream-дерева.
+    local preserve_dir="$tmp_dir/preserve"
+    mkdir -p "$preserve_dir" || die "не удалось создать каталог сохранения"
+    local -A preserved_existed=()
+    local has_custom=0
+    for item in config config.orig .zapret-sonar-firewall; do
+        if [[ -e "$ZF_ZAPRET_BASE/$item" || -L "$ZF_ZAPRET_BASE/$item" ]]; then
+            cp -a "$ZF_ZAPRET_BASE/$item" "$preserve_dir/$item" || die "не удалось сохранить $item"
+            preserved_existed[$item]=1
+        fi
+    done
+    if [[ -d "$ZF_ZAPRET_BASE/init.d/sysv/custom.d" && ! -L "$ZF_ZAPRET_BASE/init.d/sysv/custom.d" ]]; then
+        cp -a "$ZF_ZAPRET_BASE/init.d/sysv/custom.d" "$preserve_dir/custom.d" \
+            || die "не удалось сохранить локальные custom.d"
+        has_custom=1
+    fi
+
+    _zf_restore_preserved_files() {
+        local restore_ok=1 it
+        for it in config config.orig .zapret-sonar-firewall; do
+            if [[ -n "${preserved_existed[$it]:-}" ]]; then
+                cp -a "$preserve_dir/$it" "$ZF_ZAPRET_BASE/$it" || restore_ok=0
+            else
+                rm -f "$ZF_ZAPRET_BASE/$it" || restore_ok=0
+            fi
         done
-        zf_write_udp_conntrack_hook >/dev/null 2>&1 || restore_ok=0
+        if (( has_custom )); then
+            mkdir -p "$ZF_ZAPRET_BASE/init.d/sysv/custom.d" || return 1
+            cp -a "$preserve_dir/custom.d/." "$ZF_ZAPRET_BASE/init.d/sysv/custom.d/" || restore_ok=0
+        fi
+        (( restore_ok ))
+    }
+
+    _zf_restore_engine() {
+        local restore_ok=1 name
+        if ! systemctl stop "$ZF_SERVICE" >/dev/null 2>&1; then
+            return 1
+        fi
+        # Возвращаем точный снимок: удаляем всё, кроме каталогов, которые
+        # обновление движка не трогает.
+        while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            case "$name" in
+                .flowseal-releases|.bak|zapret-sonar) continue ;;
+            esac
+            rm -rf "${ZF_ZAPRET_BASE:?}/$name" || restore_ok=0
+        done < <(cd "$ZF_ZAPRET_BASE" 2>/dev/null && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+        ( cd "$ZF_ZAPRET_BASE" && tar -xzf "$snapshot" ) || restore_ok=0
+        zf_restore_security_contexts "$ZF_ZAPRET_BASE" >/dev/null 2>&1 || restore_ok=0
         if (( service_was_active )); then
             systemctl start "$ZF_SERVICE" 2>/dev/null || restore_ok=0
         else
@@ -1834,12 +1947,38 @@ cmd_do_upgrade() {
         systemctl stop "$ZF_SERVICE" 2>/dev/null || die "не удалось остановить сервис"
     fi
 
-    if ! cp -a "$root/." "$ZF_ZAPRET_BASE/" \
+    for item in "${engine_items[@]}"; do
+        if [[ -e "$ZF_ZAPRET_BASE/$item" || -L "$ZF_ZAPRET_BASE/$item" ]]; then
+            rm -rf "${ZF_ZAPRET_BASE:?}/$item" || {
+                _zf_restore_engine || die "не удалось подготовить дерево движка, откат также завершился ошибкой"
+                die "не удалось подготовить дерево движка; прежнее дерево и сервис восстановлены"
+            }
+        fi
+    done
+    local copy_ok=1
+    for item in "${upstream_top[@]}"; do
+        case "$item" in
+            config|config.orig|.zapret-sonar-firewall|.flowseal-version|flowseal-current|\
+            .flowseal-releases|zapret-sonar|.bak|.flowseal-*) continue ;;
+        esac
+        cp -a "$root/$item" "$ZF_ZAPRET_BASE/$item" || { copy_ok=0; break; }
+    done
+    if (( ! copy_ok )) \
         || ! install -Dm755 "$root/binaries/$arch/nfqws2" "$ZF_NFQWS" \
         || ! install -Dm755 "$root/binaries/$arch/ip2net" "$ZF_ZAPRET_BASE/ip2net/ip2net" \
-        || ! install -Dm755 "$root/binaries/$arch/mdig" "$ZF_ZAPRET_BASE/mdig/mdig"; then
+        || ! install -Dm755 "$root/binaries/$arch/mdig" "$ZF_ZAPRET_BASE/mdig/mdig" \
+        || ! _zf_restore_preserved_files; then
         _zf_restore_engine || die "не удалось установить новое дерево движка, откат также завершился ошибкой"
         die "не удалось установить новое дерево движка; прежнее дерево и сервис восстановлены"
+    fi
+
+    if ! zf_write_udp_conntrack_hook >/dev/null 2>&1; then
+        printf '  ПРЕДУПРЕЖДЕНИЕ: не удалось перезаписать UDP conntrack hook\n' >&2
+    fi
+    if ! zf_restore_security_contexts "$ZF_ZAPRET_BASE"; then
+        printf '  не удалось восстановить SELinux contexts — откат\n'
+        _zf_restore_engine || die "не удалось восстановить SELinux contexts, откат также завершился ошибкой"
+        die "не удалось восстановить SELinux contexts; прежнее дерево и сервис восстановлены"
     fi
 
     printf '  проверяю новый nfqws2...\n'
@@ -1847,9 +1986,6 @@ cmd_do_upgrade() {
         printf '  новый nfqws2 не запускается — откат\n'
         _zf_restore_engine || die "новый nfqws2 не запускается, откат также завершился ошибкой"
         die "новый nfqws2 не запускается; прежнее дерево и состояние сервиса восстановлены"
-    fi
-    if ! zf_write_udp_conntrack_hook >/dev/null 2>&1; then
-        printf '  ПРЕДУПРЕЖДЕНИЕ: не удалось перезаписать UDP conntrack hook\n' >&2
     fi
     if (( service_was_active )); then
         printf '  запускаю сервис...\n'
@@ -1886,7 +2022,8 @@ _zf_record_firewall_ownership() {
 _zf_firewall_ownership_matches() {
     local owner fwtype qnum table expected
     owner=$(_zf_firewall_owner_file)
-    [[ -f "$owner" && ! -L "$owner" && "$(stat -c %u "$owner" 2>/dev/null)" == 0 ]] || return 1
+    [[ -f "$owner" && ! -L "$owner" ]] || return 1
+    [[ "$EUID" -ne 0 || "$(stat -c %u "$owner" 2>/dev/null)" == 0 ]] || return 1
     fwtype=$(_zf_config_literal_or_default FWTYPE "") || return 1
     qnum=$(_zf_config_literal_or_default QNUM 200) || return 1
     table=$(_zf_config_literal_or_default ZAPRET_NFT_TABLE zapret) || return 1
@@ -1895,46 +2032,9 @@ _zf_firewall_ownership_matches() {
 }
 
 _zf_nft_table_is_owned() {
-    local table="$1" rules kind name qnum expected post_tcp post_udp pre_tcp pre_udp
+    local table="$1" qnum
     qnum=$(_zf_config_literal_or_default QNUM 200) || return 1
-    [[ "$qnum" =~ ^[0-9]+$ && qnum -le 65535 ]] || return 1
-    rules=$(nft list table inet "$table" 2>/dev/null) || return 1
-    grep -Fq "table inet $table {" <<< "$rules" || return 1
-    grep -Eq '^[[:space:]]*set zapret \{' <<< "$rules" || return 1
-    grep -Eq '^[[:space:]]*set nozapret \{' <<< "$rules" || return 1
-    grep -Eq '^[[:space:]]*chain postnat \{' <<< "$rules" || return 1
-    grep -Eq '^[[:space:]]*chain prenat \{' <<< "$rules" || return 1
-    grep -Eq '^[[:space:]]*chain predefrag_nfqws \{' <<< "$rules" || return 1
-    expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
-    # Признак протокола ищем как отдельное слово: zapret2 пишет строки
-    # «meta nfproto ipv4 tcp ...», а не «tcp ...» как zapret v1.
-    post_tcp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
-                    /^[[:space:]]*chain / { in_chain=0 }
-                    in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
-    post_udp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
-                    /^[[:space:]]*chain / { in_chain=0 }
-                    in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
-    pre_tcp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
-                   /^[[:space:]]*chain / { in_chain=0 }
-                   in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
-    pre_udp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
-                   /^[[:space:]]*chain / { in_chain=0 }
-                   in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
-    (( post_tcp == 1 && post_udp == 1 && pre_tcp == 1 && pre_udp == 1 )) || return 1
-    while read -r kind name; do
-        case "$kind:$name" in
-            set:zapret|set:zapret6|set:ipban|set:ipban6|set:nozapret|set:nozapret6|\
-            set:lanif|set:wanif|set:wanif6|map:link_local|flowtable:ft|\
-            chain:dnat_output|chain:dnat_pre|chain:forward|chain:input|\
-            chain:flow_offload|chain:localnet_protect|chain:postrouting|\
-            chain:postrouting_hook|chain:postnat|chain:postnat_hook|\
-            chain:prerouting|chain:prenat|chain:predefrag|chain:predefrag_nfqws|\
-            chain:forward_hook|chain:prerouting_hook|chain:prenat_hook|\
-            chain:flow_offload_zapret|chain:flow_offload_always|\
-            chain:ruletest) ;;
-            *) return 1 ;;
-        esac
-    done < <(awk '$1 ~ /^(set|map|flowtable|chain)$/ { print $1, $2 }' <<< "$rules")
+    zf_nft_table_is_owned "$table" "$qnum"
 }
 
 _zf_iptables_state_is_owned() {
@@ -1965,6 +2065,10 @@ _zf_cleanup_firewall_state() {
             tables=$(nft list tables 2>/dev/null) || return 1
             if grep -Fxq "table inet $table" <<< "$tables"; then
                 (( nft_table_owned )) || return 1
+                # Повторная проверка перед удалением: таблица и marker не
+                # должны измениться с момента проверки владения.
+                _zf_firewall_ownership_matches || return 1
+                _zf_nft_table_is_owned "$table" || return 1
                 nft delete table inet "$table" 2>/dev/null || return 1
                 printf '  очищена таблица nftables inet %s\n' "$table"
             fi
@@ -2030,6 +2134,51 @@ _zf_uninstall_restore_service_state() {
     (( restore_ok ))
 }
 
+_zf_uninstall_backup_user_data() {
+    local backup_dir backup_path="" rel f
+    local -a backup_entries=()
+    for rel in config config.orig; do
+        if [[ -L "$ZF_ZAPRET_BASE/$rel" ]]; then
+            printf 'ошибка: %s является симлинком; сохранение и удаление отменены, замените его обычным файлом или сохраните данные вручную\n' "$ZF_ZAPRET_BASE/$rel" >&2
+            return 1
+        elif [[ -f "$ZF_ZAPRET_BASE/$rel" ]]; then
+            backup_entries+=("$rel")
+        fi
+    done
+    if [[ -d "$ZF_ZAPRET_BASE/flowseal-current/lists" ]]; then
+        for f in "$ZF_ZAPRET_BASE/flowseal-current/lists"/*-user.txt; do
+            if [[ -L "$f" ]]; then
+                printf 'ошибка: %s является симлинком; сохранение и удаление отменены, замените его обычным файлом или сохраните данные вручную\n' "$f" >&2
+                return 1
+            elif [[ -f "$f" ]]; then
+                backup_entries+=("flowseal-current/lists/$(basename "$f")")
+            fi
+        done
+    elif [[ -d "$ZF_ZAPRET_BASE/flowseal-lists" ]]; then
+        for f in "$ZF_ZAPRET_BASE/flowseal-lists"/*-user.txt; do
+            if [[ -L "$f" ]]; then
+                printf 'ошибка: %s является симлинком; сохранение и удаление отменены, замените его обычным файлом или сохраните данные вручную\n' "$f" >&2
+                return 1
+            elif [[ -f "$f" ]]; then
+                backup_entries+=("flowseal-lists/$(basename "$f")")
+            fi
+        done
+    fi
+    if (( ${#backup_entries[@]} == 0 )); then
+        printf '  пользовательские данные не найдены — бэкап не создан\n'
+        return 0
+    fi
+    backup_dir=$(zf_backup_dir)
+    mkdir -p "$backup_dir" || { printf 'ошибка: не удалось создать каталог резервных копий %s; удаление отменено\n' "$backup_dir" >&2; return 1; }
+    chmod 755 "$backup_dir" || { printf 'ошибка: не удалось выставить права на %s; удаление отменено\n' "$backup_dir" >&2; return 1; }
+    backup_path=$(mktemp "$backup_dir/uninstall-$(date '+%Y%m%d-%H%M%S').XXXXXX.tar.gz") \
+        || { printf 'ошибка: не удалось создать файл резервной копии в %s; удаление отменено\n' "$backup_dir" >&2; return 1; }
+    ( umask 077; tar -czf "$backup_path" -C "$ZF_ZAPRET_BASE" "${backup_entries[@]}" ) \
+        || { printf 'ошибка: не удалось сохранить пользовательские данные в %s; удаление отменено\n' "$backup_path" >&2; return 1; }
+    chmod 600 "$backup_path" || { printf 'ошибка: не удалось выставить права на %s; удаление отменено\n' "$backup_path" >&2; return 1; }
+    printf '  пользовательские данные сохранены: %s\n' "$backup_path"
+}
+
 cmd_uninstall() {
     [[ $EUID -eq 0 ]] || die "uninstall требует root (sudo $0 uninstall)"
     _zf_lock
@@ -2040,7 +2189,7 @@ cmd_uninstall() {
     printf '  • systemd-юнит /etc/systemd/system/%s.service\n' "$ZF_SERVICE"
     printf '  • firewall state из текущего управляемого конфига\n'
     printf '  • симлинки %s/{zapret-sonar,sonar,zapret-sonar-tui,sonar-tui}\n' "$ZF_BIN_DEST"
-    printf '  • рабочая директория %s (включая config.orig и *-user.txt)\n' "$ZF_ZAPRET_BASE"
+    printf '  • рабочая директория %s (config, config.orig и *-user.txt сначала сохраняются в резервную копию)\n' "$ZF_ZAPRET_BASE"
     printf '\n'
 
     local confirm
@@ -2107,6 +2256,10 @@ cmd_uninstall() {
     elif [[ "$fwtype" == iptables ]]; then
         (( ownership_matches )) && iptables_state_owned=1
     fi
+
+    # Пользовательские данные сохраняются до первой мутации: config,
+    # config.orig и *-user.txt из активного набора Flowseal.
+    _zf_uninstall_backup_user_data || exit 1
 
     # 1. Остановить и отключить сервис. Stop нужен и для failed/inactive unit:
     # он очищает cgroup и не даёт удалить бинарник под живым процессом.

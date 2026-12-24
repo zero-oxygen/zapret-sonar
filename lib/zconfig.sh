@@ -21,6 +21,98 @@ ZF_MARK_STRATEGY="# zapret-sonar-strategy:"
 ZF_MARK_GAMEFILTER="# zapret-sonar-gamefilter:"
 ZF_MARK_IPSET="# zapret-sonar-ipset:"
 
+# --- Чтение литералов конфига ------------------------------------------------
+# zf_config_read_literal FILE KEY — печатает значение простого литерала
+# KEY=value (кавычки снимаются). Коды: 0 — найдено, 2 — ключа нет,
+# 1 — строка есть, но значение небезопасно или не разбирается.
+# Конфиг не исполняется (source как root недопустим).
+zf_config_read_literal() {
+    local file="$1" key="$2" line value
+    line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "$file" 2>/dev/null | tail -1)
+    [[ -n "$line" ]] || return 2
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}=([^#[:space:]]+)([[:space:]]+#.*)?[[:space:]]*$ ]] || return 1
+    value="${BASH_REMATCH[2]}"
+    case "$value" in
+        \"*\") [[ "$value" == *\" && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
+        \'*\") [[ "$value" == *\' && ${#value} -ge 2 ]] || return 1; value="${value:1:${#value}-2}" ;;
+    esac
+    [[ "$value" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    printf '%s\n' "$value"
+}
+
+# --- SELinux -----------------------------------------------------------------
+# zf_selinux_active — 0, если SELinux включён (Enforcing или Permissive).
+zf_selinux_active() {
+    command -v getenforce >/dev/null 2>&1 || return 1
+    local state
+    state=$(getenforce 2>/dev/null || true)
+    [[ -n "$state" && "$state" != Disabled ]]
+}
+
+# zf_restore_security_contexts BASE [UNIT_PATH] — восстановить контексты
+# дерева и (если задан и является файлом) systemd-юнита. При выключенном
+# SELinux ничего не делает; при активном без restorecon возвращает ошибку.
+zf_restore_security_contexts() {
+    local base="$1" unit_path="${2:-}"
+    zf_selinux_active || return 0
+    command -v restorecon >/dev/null 2>&1 || return 1
+    restorecon -R -x "$base" || return 1
+    if [[ -n "$unit_path" && -f "$unit_path" && ! -L "$unit_path" ]]; then
+        restorecon "$unit_path" || return 1
+    fi
+    return 0
+}
+
+# zf_nft_table_is_owned TABLE QNUM — таблица inet TABLE распознана как
+# управляемая zapret (набор цепочек/множеств и правила NFQUEUE на QNUM).
+zf_nft_table_is_owned() {
+    local table="$1" qnum="${2:-200}" rules kind name expected post_tcp post_udp pre_tcp pre_udp
+    [[ "$table" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    [[ "$qnum" =~ ^[0-9]+$ && qnum -le 65535 ]] || return 1
+    rules=$(nft list table inet "$table" 2>/dev/null) || return 1
+    grep -Fq "table inet $table {" <<< "$rules" || return 1
+    grep -Eq '^[[:space:]]*set zapret \{' <<< "$rules" || return 1
+    grep -Eq '^[[:space:]]*set nozapret \{' <<< "$rules" || return 1
+    while read -r kind name; do
+        case "$kind:$name" in
+            set:zapret|set:zapret6|set:ipban|set:ipban6|set:nozapret|set:nozapret6|\
+            set:lanif|set:wanif|set:wanif6|map:link_local|flowtable:ft|\
+            chain:dnat_output|chain:dnat_pre|chain:forward|chain:input|\
+            chain:flow_offload|chain:localnet_protect|chain:postrouting|\
+            chain:postrouting_hook|chain:postnat|chain:postnat_hook|\
+            chain:prerouting|chain:prenat|chain:predefrag|chain:predefrag_nfqws|\
+            chain:forward_hook|chain:prerouting_hook|chain:prenat_hook|\
+            chain:flow_offload_zapret|chain:flow_offload_always|\
+            chain:ruletest) ;;
+            *) return 1 ;;
+        esac
+    done < <(awk '$1 ~ /^(set|map|flowtable|chain)$/ { print $1, $2 }' <<< "$rules")
+    # Остановленный zapret удаляет цепочки, но оставляет таблицу и множества:
+    # для такого остатка достаточно проверенных имён объектов.
+    if ! grep -Eq '^[[:space:]]*chain ' <<< "$rules"; then
+        return 0
+    fi
+    grep -Eq '^[[:space:]]*chain postnat \{' <<< "$rules" || return 1
+    grep -Eq '^[[:space:]]*chain prenat \{' <<< "$rules" || return 1
+    grep -Eq '^[[:space:]]*chain predefrag_nfqws \{' <<< "$rules" || return 1
+    expected='queue([^[:digit:]]|[[:space:]])*(to|num)[[:space:]]+'"$qnum"'([^[:digit:]]|$)'
+    # Признак протокола ищем как отдельное слово: zapret2 пишет строки
+    # «meta nfproto ipv4 tcp ...», а не «tcp ...» как zapret v1.
+    post_tcp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
+                    /^[[:space:]]*chain / { in_chain=0 }
+                    in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
+    post_udp=$(awk '/^[[:space:]]*chain postnat \{/ { in_chain=1; next }
+                    /^[[:space:]]*chain / { in_chain=0 }
+                    in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
+    pre_tcp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
+                   /^[[:space:]]*chain / { in_chain=0 }
+                   in_chain && /(^|[[:space:]])tcp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
+    pre_udp=$(awk '/^[[:space:]]*chain prenat \{/ { in_chain=1; next }
+                   /^[[:space:]]*chain / { in_chain=0 }
+                   in_chain && /(^|[[:space:]])udp[[:space:]]/ { print }' <<< "$rules" | grep -Ec "$expected" || true)
+    (( post_tcp == 1 && post_udp == 1 && pre_tcp == 1 && pre_udp == 1 )) || return 1
+}
+
 # --- Чтение состояния --------------------------------------------------------
 # zf_state KEY — печатает применённое значение (strategy|gamefilter|ipset)
 # из маркеров конфига. Пусто, если конфиг не наш или отсутствует.
@@ -67,8 +159,28 @@ zf_write_state_marker() {
 # systemctl restart никогда не прочитал полуготовый файл.
 zf_write_config() {
     local strategy="$1" gamefilter="$2" ipset_mode="$3"
+    local fwtype="" fwtype_rc=0
 
     [[ -n "$ZF_OPT" ]] || { printf 'zconfig: ZF_OPT пуст, сначала zf_translate\n' >&2; return 1; }
+
+    # Выбранный ранее backend сохраняется: иначе установка с FWTYPE=iptables
+    # переключилась бы на nftables только из-за наличия утилиты nft.
+    if [[ -f "$ZF_ZAPRET_CONFIG" ]] && grep -q "^${ZF_MARK_STRATEGY}" "$ZF_ZAPRET_CONFIG"; then
+        fwtype=$(zf_config_read_literal "$ZF_ZAPRET_CONFIG" FWTYPE) || fwtype_rc=$?
+        case "$fwtype_rc" in
+            0)
+                case "$fwtype" in
+                    nftables|iptables) ;;
+                    *) printf 'zconfig: некорректный FWTYPE в управляемом конфиге: %s\n' "$fwtype" >&2; return 1 ;;
+                esac
+                ;;
+            2) fwtype="" ;;
+            *) printf 'zconfig: не удалось разобрать FWTYPE в управляемом конфиге\n' >&2; return 1 ;;
+        esac
+    fi
+    if [[ -z "$fwtype" ]]; then
+        if command -v nft >/dev/null 2>&1; then fwtype=nftables; else fwtype=iptables; fi
+    fi
 
     # Первая наша запись — сохранить исходный конфиг zapret.
     if [[ -f "$ZF_ZAPRET_CONFIG" ]] && ! grep -q "^${ZF_MARK_STRATEGY}" "$ZF_ZAPRET_CONFIG"; then
@@ -88,9 +200,7 @@ zf_write_config() {
         printf '%s %s\n' "$ZF_MARK_GAMEFILTER" "$gamefilter"
         printf '%s %s\n' "$ZF_MARK_IPSET" "$ipset_mode"
         printf '\n'
-        local fwtype="nftables"
-    command -v nft >/dev/null 2>&1 || fwtype="iptables"
-    printf 'FWTYPE=%s\n' "$fwtype"
+        printf 'FWTYPE=%s\n' "$fwtype"
         printf 'DISABLE_IPV6=1\n'
         # Без этого init.d/sysv/zapret:21 НЕ применяет правила firewall:
         # nfqws запускается, но трафик в его очередь не попадает. Проверять

@@ -56,3 +56,31 @@ new_target=$(readlink "$ZF_INSTALL_ROOT/current")
 cmd_self_update --force --version "$release_version" >/dev/null
 [[ "$(readlink "$ZF_INSTALL_ROOT/current")" == "$new_target" ]]
 printf 'PASS: self-update command downloads, verifies and activates a release\n'
+
+# SELinux active: release tree is relabeled before the version smoke test.
+ln -sfn releases/old "$ZF_INSTALL_ROOT/current"
+rm -rf "$ZF_INSTALL_ROOT/releases/$release_version"-*
+RELABEL_LOG="$TEST_DIR/restorecon.log"
+: > "$RELABEL_LOG"
+getenforce() { printf 'Enforcing\n'; }
+restorecon() { printf '%s\n' "$*" >> "$RELABEL_LOG"; }
+cmd_self_update --force --version "$release_version" >/dev/null
+grep -qF "$ZF_INSTALL_ROOT/releases/$release_version" "$RELABEL_LOG"
+new_target=$(readlink "$ZF_INSTALL_ROOT/current")
+[[ "$new_target" == "releases/$release_version"-* ]]
+
+# SELinux active without restorecon: abort before switching releases.
+ln -sfn releases/old "$ZF_INSTALL_ROOT/current"
+rm -rf "$ZF_INSTALL_ROOT/releases/$release_version"-*
+command() {
+    if [[ "${1:-}" == -v && "${2:-}" == restorecon ]]; then return 1; fi
+    builtin command "$@"
+}
+set +e
+out=$(cmd_self_update --force --version "$release_version" 2>&1); rc=$?
+set -e
+unset -f command
+(( rc != 0 ))
+[[ "$out" == *restorecon* ]]
+[[ "$(readlink "$ZF_INSTALL_ROOT/current")" == releases/old ]]
+printf 'PASS: self-update restores SELinux contexts and aborts when restorecon is missing\n'

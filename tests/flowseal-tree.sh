@@ -74,3 +74,32 @@ zf_prune_flowseal_releases "$TEST_DIR/releases" "$TEST_DIR/releases/active" ".fl
 [[ -d "$TEST_DIR/releases/active" && -d "$TEST_DIR/releases/old" && ! -e "$TEST_DIR/releases/extra" ]]
 
 printf 'PASS: rollback and pruning preserve active/previous releases\n'
+
+# Симлинки и неожиданные типы в дереве Flowseal отклоняются.
+rm -rf "$TEST_DIR/stage-bad"
+ln -s /etc/passwd "$TEST_DIR/source/lists/evil-user.txt"
+if zf_prepare_flowseal_tree "$TEST_DIR/source" "$TEST_DIR/stage-bad" "$TEST_DIR/old"; then
+    printf 'FAIL: symlink in Flowseal source tree was accepted\n' >&2
+    exit 1
+fi
+rm -f "$TEST_DIR/source/lists/evil-user.txt"
+printf 'PASS: Flowseal staging rejects symlinks in the source tree\n'
+
+# Архив с симлинком отклоняется до распаковки; обычный архив принимается.
+rm -rf "$TEST_DIR/archive-src" "$TEST_DIR/archive-bad"
+mkdir -p "$TEST_DIR/archive-src"
+printf 'ok\n' > "$TEST_DIR/archive-src/file.txt"
+ln -s /etc/passwd "$TEST_DIR/archive-src/link"
+tar -czf "$TEST_DIR/archive-bad/bad.tar.gz" -C "$TEST_DIR/archive-src" . 2>/dev/null || {
+    mkdir -p "$TEST_DIR/archive-bad"
+    tar -czf "$TEST_DIR/archive-bad/bad.tar.gz" -C "$TEST_DIR/archive-src" .
+}
+if zf_validate_safe_archive "$TEST_DIR/archive-bad/bad.tar.gz"; then
+    printf 'FAIL: archive containing a symlink was accepted\n' >&2
+    exit 1
+fi
+rm -f "$TEST_DIR/archive-src/link"
+mkdir -p "$TEST_DIR/archive-ok"
+tar -czf "$TEST_DIR/archive-ok/good.tar.gz" -C "$TEST_DIR/archive-src" .
+zf_validate_safe_archive "$TEST_DIR/archive-ok/good.tar.gz"
+printf 'PASS: Flowseal archive validation rejects symlinks before extraction\n'

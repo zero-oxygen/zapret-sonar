@@ -31,15 +31,7 @@ zf_backup_dir() { printf '%s\n' "${ZF_BACKUP_DIR:-/var/backups/zapret-sonar}"; }
 # включён (Fedora). Дерево zapret2 копируется из /tmp и сохраняет контекст
 # user_tmp_t, с которым systemd не может запустить init-скрипт (203/EXEC).
 _zf_migrate_restorecon() {
-    local base="$1" unit_path="$2"
-    command -v getenforce >/dev/null 2>&1 || return 0
-    [[ "$(getenforce 2>/dev/null || true)" != Disabled ]] || return 0
-    command -v restorecon >/dev/null 2>&1 || return 1
-    restorecon -R -x "$base" || return 1
-    if [[ -f "$unit_path" && ! -L "$unit_path" ]]; then
-        restorecon "$unit_path" || return 1
-    fi
-    return 0
+    zf_restore_security_contexts "$1" "$2"
 }
 
 # zf_do_migrate — полная миграция; вызывается от root.
@@ -67,11 +59,16 @@ zf_do_migrate() {
     trap "rm -rf '$tmp_dir'" EXIT
 
     local base="$ZF_ZAPRET_BASE"
-    local old_strategy="" gf="off" ipset="none" old_active=0 mutated=0
+    local old_strategy="" gf="off" ipset="none" old_active=0 mutated=0 svc_state
     old_strategy=$(zf_state strategy || true)
     gf=$(zf_state gamefilter || true); gf="${gf:-off}"
     ipset=$(zf_state ipset || true); ipset="${ipset:-none}"
-    [[ "$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)" == active ]] && old_active=1
+    svc_state=$(systemctl is-active "$ZF_SERVICE" 2>/dev/null || true)
+    case "$svc_state" in
+        active) old_active=1 ;;
+        inactive|failed|unknown|'') old_active=0 ;;
+        *) die "миграция: сервис $ZF_SERVICE в переходном состоянии: $svc_state; повторите позже" ;;
+    esac
 
     local old_lists="$base/flowseal-current/lists"
     [[ -d "$old_lists" ]] || old_lists="$base/flowseal-lists"
@@ -83,7 +80,13 @@ zf_do_migrate() {
     ts=$(date '+%Y%m%d-%H%M%S')
     mkdir -p "$backup_dir" || die "миграция: не удалось создать $backup_dir"
     chmod 755 "$backup_dir" || die "миграция: не удалось выставить права на $backup_dir"
-    backup="$backup_dir/pre-v2-$ts.tar.gz"
+    # mktemp исключает перезапись бэкапа, созданного в ту же секунду, и
+    # сразу задаёт режим 600 для файла с config и пользовательскими списками.
+    local old_umask
+    old_umask=$(umask)
+    umask 077
+    backup=$(mktemp "$backup_dir/pre-v2-$ts.XXXXXX.tar.gz") \
+        || die "миграция: не удалось создать файл бэкапа в $backup_dir"
     printf 'Сохранение прежней установки в %s...\n' "$backup"
     tar -czf "$backup" -C "$base" \
         --exclude='./zapret-sonar' --exclude='./.bak' --exclude='./tmp' . \
@@ -104,26 +107,55 @@ zf_do_migrate() {
         : > "$unit_absent" || die "миграция: не удалось записать отметку об отсутствии юнита"
         chmod 600 "$unit_absent" || die "миграция: не удалось выставить права на $unit_absent"
     fi
+    umask "$old_umask"
 
-    # Имя nft-таблицы прежнего firewall: нужна чистая таблица, иначе цепи
-    # zapret v1 останутся рядом с цепями zapret2 (дублирующие hook-цепи).
-    local old_table=""
-    if [[ -f "$base/.zapret-sonar-firewall" ]]; then
-        old_table=$(sed -n 's/^TABLE=//p' "$base/.zapret-sonar-firewall" | head -1)
+    # Параметры firewall прежнего движка: таблицу nftables удаляем только
+    # если backend действительно nftables, сервис остановлен, а таблица
+    # подтверждённо наша (согласованный marker + правила zapret).
+    local old_fwtype="" old_qnum="" old_table="" clean_nft=0
+    local marker_file="$base/.zapret-sonar-firewall" marker_fwtype="" marker_qnum="" marker_table=""
+    if [[ -f "$base/config" ]]; then
+        old_fwtype=$(zf_config_read_literal "$base/config" FWTYPE) || old_fwtype=""
+        old_qnum=$(zf_config_read_literal "$base/config" QNUM) || old_qnum=""
+        old_table=$(zf_config_read_literal "$base/config" ZAPRET_NFT_TABLE) || old_table=""
     fi
-    [[ -n "$old_table" ]] || old_table=$(sed -n 's/^ZAPRET_NFT_TABLE=//p' "$base/config" 2>/dev/null | head -1)
-    old_table="${old_table:-zapret}"
+    if [[ -f "$marker_file" && ! -L "$marker_file" ]]; then
+        marker_fwtype=$(sed -n 's/^FWTYPE=//p' "$marker_file" | head -1)
+        marker_qnum=$(sed -n 's/^QNUM=//p' "$marker_file" | head -1)
+        marker_table=$(sed -n 's/^TABLE=//p' "$marker_file" | head -1)
+    fi
+    [[ -n "$old_fwtype" ]] || old_fwtype="$marker_fwtype"
+    [[ -n "$old_qnum" ]] || old_qnum="$marker_qnum"
+    [[ -n "$old_qnum" ]] || old_qnum=200
+    [[ -n "$old_table" ]] || old_table="$marker_table"
+    [[ -n "$old_table" ]] || old_table=zapret
     [[ "$old_table" =~ ^[A-Za-z0-9_.-]+$ ]] || old_table=zapret
 
+    _zf_migrate_marker_matches() {
+        local expected_marker
+        expected_marker=$(printf 'FWTYPE=%s\nQNUM=%s\nTABLE=%s' "$old_fwtype" "$old_qnum" "$old_table")
+        [[ -f "$marker_file" && ! -L "$marker_file" \
+            && ( "$EUID" -ne 0 || "$(stat -c %u "$marker_file" 2>/dev/null)" == 0 ) \
+            && "$(<"$marker_file")" == "$expected_marker" ]]
+    }
+
     _zf_migrate_clean_nft() {
+        local tables
         command -v nft >/dev/null 2>&1 || return 0
-        nft delete table inet "$old_table" >/dev/null 2>&1 || true
+        (( clean_nft )) || return 0
+        tables=$(nft list tables 2>/dev/null) || return 1
+        grep -Fxq "table inet $old_table" <<< "$tables" || return 0
+        _zf_migrate_marker_matches || return 1
+        zf_nft_table_is_owned "$old_table" "$old_qnum" || return 1
+        nft delete table inet "$old_table" >/dev/null 2>&1 || return 1
     }
 
     _zf_migrate_restore() {
         local restore_ok=1
-        systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 || true
-        _zf_migrate_clean_nft
+        if ! systemctl stop "$ZF_SERVICE" >/dev/null 2>&1; then
+            return 1
+        fi
+        _zf_migrate_clean_nft || restore_ok=0
         ( cd "$base" \
             && find . -mindepth 1 -maxdepth 1 \
                 ! -name zapret-sonar ! -name .bak ! -name tmp \
@@ -167,6 +199,29 @@ zf_do_migrate() {
     trap '_zf_migrate_interrupted TERM' TERM
     trap '_zf_migrate_interrupted HUP' HUP
 
+    # Владение nft-таблицей проверяется до остановки сервиса и изменений.
+    if command -v nft >/dev/null 2>&1; then
+        local tables
+        tables=$(nft list tables 2>/dev/null) || _zf_migrate_fail "не удалось прочитать nftables tables"
+        if grep -Fxq "table inet $old_table" <<< "$tables"; then
+            case "$old_fwtype" in
+                iptables) ;;
+                nftables)
+                    [[ "$old_qnum" =~ ^[0-9]+$ && "$old_qnum" -le 65535 ]] \
+                        || _zf_migrate_fail "некорректный QNUM конфига для проверки nftables table inet $old_table"
+                    _zf_migrate_marker_matches \
+                        || _zf_migrate_fail "таблица nftables inet $old_table не принадлежит zapret-sonar (нет согласованного ownership marker); остановите сервис и удалите таблицу вручную"
+                    zf_nft_table_is_owned "$old_table" "$old_qnum" \
+                        || _zf_migrate_fail "таблица nftables inet $old_table не распознана как управляемая zapret; удалите её вручную после остановки сервиса"
+                    clean_nft=1
+                    ;;
+                *)
+                    _zf_migrate_fail "не удалось подтвердить backend firewall для существующей таблицы nftables inet $old_table; укажите FWTYPE в конфиге или удалите таблицу вручную"
+                    ;;
+            esac
+        fi
+    fi
+
     # --- Скачивание zapret2 (проверенная версия) ---
     local zver="${ZF_MIGRATE_ZAPRET2_VERSION:-v1.0.9}"
     [[ "$zver" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || _zf_migrate_fail "некорректная версия zapret2: $zver"
@@ -177,7 +232,10 @@ zf_do_migrate() {
     curl -fsSL --retry 2 -o "$tmp_dir/zapret2-sums.txt" \
         "https://github.com/bol-van/zapret2/releases/download/$zver/sha256sum.txt" \
         || _zf_migrate_fail "не скачался sha256sum.txt zapret2"
-    tar -xzf "$tmp_dir/zapret2.tar.gz" -C "$tmp_dir" || _zf_migrate_fail "архив zapret2 не распаковался"
+    zf_validate_safe_archive "$tmp_dir/zapret2.tar.gz" \
+        || _zf_migrate_fail "архив zapret2 содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
+    tar -xzf "$tmp_dir/zapret2.tar.gz" --no-same-owner --no-same-permissions -C "$tmp_dir" \
+        || _zf_migrate_fail "архив zapret2 не распаковался"
     local zroot="$tmp_dir/zapret2-$zver"
     [[ -d "$zroot" ]] || _zf_migrate_fail "в архиве zapret2 нет каталога zapret2-$zver"
     local name
@@ -200,8 +258,10 @@ zf_do_migrate() {
     curl -fsSL --retry 2 -o "$tmp_dir/flowseal.tar.gz" \
         "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/$fver.tar.gz" \
         || _zf_migrate_fail "не скачались стратегии Flowseal $fver"
+    zf_validate_safe_archive "$tmp_dir/flowseal.tar.gz" \
+        || _zf_migrate_fail "архив Flowseal содержит недопустимые элементы (симлинки, ссылки или файлы вне дерева)"
     mkdir -p "$tmp_dir/fs"
-    tar -xzf "$tmp_dir/flowseal.tar.gz" -C "$tmp_dir/fs" \
+    tar -xzf "$tmp_dir/flowseal.tar.gz" --no-same-owner --no-same-permissions -C "$tmp_dir/fs" \
         || _zf_migrate_fail "архив Flowseal не распаковался"
     local src_dir
     src_dir=$(find "$tmp_dir/fs" -maxdepth 2 -name 'general*.bat' -printf '%h\n' 2>/dev/null | head -1)
@@ -211,13 +271,16 @@ zf_do_migrate() {
 
     # Всё скачано и проверено; только теперь останавливаем прежний сервис
     # и убираем его nft-таблицу, чтобы zapret2 построил её заново.
-    mutated=1
     if (( old_active )); then
         printf 'Остановка сервиса %s (прежний движок)...\n' "$ZF_SERVICE"
+    fi
+    if (( old_active || clean_nft )); then
         systemctl stop "$ZF_SERVICE" >/dev/null 2>&1 \
             || _zf_migrate_fail "не удалось остановить сервис $ZF_SERVICE"
     fi
-    _zf_migrate_clean_nft
+    mutated=1
+    _zf_migrate_clean_nft \
+        || _zf_migrate_fail "не удалось удалить nftables table inet $old_table"
 
     # --- Установка движка zapret2 поверх v1 ---
     printf 'Установка движка zapret2 %s в %s...\n' "$zver" "$base"

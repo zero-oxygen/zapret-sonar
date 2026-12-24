@@ -147,7 +147,7 @@ _zf_health_collect_result() {
 
 zf_check_host() {
     local url="$1" result_file="${2:-}" code
-    code=$(LC_ALL=C curl -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
+    code=$(LC_ALL=C curl -q --noproxy '*' -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
     if _zf_code_ok "$url" "$code"; then
         printf '  %sOK%s    %-42s HTTP %s\n' "$_ZF_C_OK" "$_ZF_C_OFF" "$url" "$code"
         _zf_health_write_result "$result_file" http "$url" PASS http_response "$code"
@@ -180,13 +180,28 @@ zf_check_media() {
     local range_opt=()
     (( min_speed_kb > 0 )) && range_opt=(-r "0-$((min_bytes * 2))")
 
-    local curl_out
-    curl_out=$(LC_ALL=C curl -s -L --max-redirs 3 --proto '=https' --proto-redir '=https' \
-        -m "$ZF_HEALTH_TIMEOUT" "${range_opt[@]}" -w '%{http_code}|%{speed_download}' \
-        -o "$tmp" "$url" 2>/dev/null) || curl_out="000|0"
-    local http_code="${curl_out%%|*}"
-    speed_bps="${curl_out##*|}"
-    speed_kb=$(( ${speed_bps%%[.,]*} / 1024 ))
+    local curl_out http_code attempt transient curl_rc
+    for attempt in 1 2; do
+        curl_rc=0
+        curl_out=$(LC_ALL=C curl -q --noproxy '*' -s -L --max-redirs 3 --proto '=https' --proto-redir '=https' \
+            -m "$ZF_HEALTH_TIMEOUT" "${range_opt[@]}" -w '%{http_code}|%{speed_download}' \
+            -o "$tmp" "$url" 2>/dev/null) || curl_rc=$?
+        # При обрыве передачи curl может вернуть ненулевой код, уже записав
+        # HTTP-статус: сохраняем его, чтобы не скрывать известный ответ.
+        [[ -n "$curl_out" ]] || curl_out="000|0"
+        http_code="${curl_out%%|*}"
+        [[ -n "$http_code" ]] || http_code=000
+        speed_bps="${curl_out##*|}"
+        speed_kb=$(( ${speed_bps%%[.,]*} / 1024 ))
+        transient=0
+        if (( min_speed_kb > 0 )); then
+            case "$http_code" in
+                000|3??|5??) transient=1 ;;
+            esac
+            (( curl_rc != 0 )) && transient=1
+        fi
+        (( transient && attempt == 1 )) || break
+    done
 
     # 404/410 на медиа-цели — не сбой обхода, а устаревший URL (версия снята с CDN).
     # 451 означает блокировку по юридическим причинам и считается ошибкой.
@@ -196,6 +211,32 @@ zf_check_media() {
             "$url" NOT_CHECKED stale_target "$http_code"
         rm -f "$tmp"
         return 2
+    fi
+    # Таргет скорости зависит от стороннего CDN: таймаут, 5xx и незавершённый
+    # редирект не доказывают поломку обхода и не должны давать ложный FAIL.
+    if (( min_speed_kb > 0 )); then
+        if [[ "$http_code" == 000 ]]; then
+            printf '  %sNOT CHECKED%s  %-42s нет соединения (таймаут/обрыв)\n' "$_ZF_C_DIM" "$_ZF_C_OFF" "$url"
+            _zf_health_write_result "$result_file" speed "$url" NOT_CHECKED connection_failed "$http_code"
+            rm -f "$tmp"
+            return 2
+        fi
+        if [[ "$http_code" =~ ^(3|5)[0-9][0-9]$ ]]; then
+            printf '  %sNOT CHECKED%s  %-42s HTTP %s — цель временно недоступна\n' "$_ZF_C_DIM" "$_ZF_C_OFF" "$url" "$http_code"
+            _zf_health_write_result "$result_file" speed "$url" NOT_CHECKED http_status "$http_code"
+            rm -f "$tmp"
+            return 2
+        fi
+        # Известный HTTP-статус ошибки (например 451) остаётся FAIL ниже,
+        # а вот 200/206 с ненулевым кодом curl означает обрыв передачи:
+        # такой замер нельзя засчитывать как успешный.
+        if (( curl_rc != 0 )) && [[ "$http_code" =~ ^(200|206)$ ]]; then
+            printf '  %sNOT CHECKED%s  %-42s передача прервана (curl exit %s)\n' \
+                "$_ZF_C_DIM" "$_ZF_C_OFF" "$url" "$curl_rc"
+            _zf_health_write_result "$result_file" speed "$url" NOT_CHECKED connection_failed "$http_code"
+            rm -f "$tmp"
+            return 2
+        fi
     fi
     if ! [[ "$http_code" =~ ^(200|206)$ ]]; then
         printf '  %sFAIL%s  %-42s HTTP %s (нет соединения)\n' "$_ZF_C_BAD" "$_ZF_C_OFF" "$url" "$http_code"
@@ -485,7 +526,7 @@ zf_baseline() {
     local i=0
     for url in "${all_urls[@]}"; do
         (
-            code=$(LC_ALL=C curl -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
+            code=$(LC_ALL=C curl -q --noproxy '*' -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
             printf '%s|%s' "$url" "$code" > "$tmp_dir/result_$i"
         ) &
         i=$((i + 1))
@@ -539,7 +580,7 @@ zf_score_strategy() {
     local i=0
     for url in "${all_urls[@]}"; do
         (
-            code=$(LC_ALL=C curl -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
+            code=$(LC_ALL=C curl -q --noproxy '*' -o /dev/null -s -m "$ZF_HEALTH_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null) || code="000"
             printf '%s|%s' "$url" "$code" > "$tmp_dir/result_$i"
         ) &
         i=$((i + 1))

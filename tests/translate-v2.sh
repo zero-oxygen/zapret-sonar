@@ -73,7 +73,7 @@ grep -qxF "$dir/lua/zapret-lib.lua" <<< "$refs"
 grep -qxF "$dir/lua/wssize-compensate.lua" <<< "$refs"
 grep -qxF "$dir/lists/list-general.txt" <<< "$refs"
 grep -qxF "$dir/lists/ipset-exclude.txt" <<< "$refs"
-! grep -q 'zero4' <<< "$refs"
+if grep -q 'zero4' <<< "$refs"; then printf 'FAIL: excluded blob zero4 leaked into refs\n' >&2; exit 1; fi
 printf 'PASS: referenced Lua scripts and lists are reported\n'
 
 # GameFilter on/off keeps the firewall port list valid.
