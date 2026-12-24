@@ -209,20 +209,37 @@ There is no separate retained v1 runtime for a manual return from 2.x to 1.x. Th
 
 1. First verify backup integrity and the unit file/marker. Put the actual file name (shown by `ls /var/backups/zapret-sonar/pre-v2-*.tar.gz`) into the `backup` variable and make sure the command reports no error before removing anything:
    ```bash
-   backup="/var/backups/zapret-sonar/pre-v2-<time>.tar.gz"
-   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
-     || echo 'backup missing or corrupted: fix before uninstalling'
+   backup="/var/backups/zapret-sonar/pre-v2-<время>.tar.gz"
+   unit_ok=0
+   if sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null; then
+     if sudo test -f "$backup.unit.tar"; then
+       list=$(sudo tar -tf "$backup.unit.tar" 2>/dev/null) && grep -Fxq zapret.service <<< "$list" && unit_ok=1
+     elif sudo test -f "$backup.unit.absent"; then
+       unit_ok=1
+     fi
+   fi
+   (( unit_ok )) || echo 'backup missing or corrupted: fix before uninstalling'
    ```
 2. Stop the service and remove the 2.x installation: `sudo sonar uninstall` (it backs up user data first), or clean `/opt/zapret` and the systemd unit manually.
 3. Install zapret-sonar 1.4.1 from the tag: `git clone --branch v1.4.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git zapret-sonar-1.4.1 && cd zapret-sonar-1.4.1 && sudo ./install.sh`.
 4. Replace the installed tree with the backup set while keeping the 1.4.1 wrapper; the archive and unit data are verified again before cleaning the tree:
    ```bash
-   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
-     && sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
-     && sudo tar -xzf "$backup" -C /opt/zapret \
-     && sudo chown -R root:root /opt/zapret
+   backup="/var/backups/zapret-sonar/pre-v2-<time>.tar.gz"
+   unit_ok=0
+   if sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null; then
+     if sudo test -f "$backup.unit.tar"; then
+       list=$(sudo tar -tf "$backup.unit.tar" 2>/dev/null) && grep -Fxq zapret.service <<< "$list" && unit_ok=1
+     elif sudo test -f "$backup.unit.absent"; then
+       unit_ok=1
+     fi
+   fi
+   if (( unit_ok )); then
+     sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
+       && sudo tar -xzf "$backup" -C /opt/zapret \
+       && sudo chown -R root:root /opt/zapret
+   else
+     echo 'backup missing or corrupted: tree not cleaned'
+   fi
    ```
 5. Restore the systemd unit: if `"$backup.unit.tar"` exists, extract it into `/etc/systemd/system` (`sudo tar -xpf "$backup.unit.tar" -C /etc/systemd/system`); if `"$backup.unit.absent"` exists, remove `/etc/systemd/system/zapret.service`. On systems with SELinux run `sudo restorecon -R -x /opt/zapret` and, when the unit exists, `sudo restorecon /etc/systemd/system/zapret.service`.
 6. Run `sudo systemctl daemon-reload` and, if the unit was restored, `sudo systemctl start zapret`.
