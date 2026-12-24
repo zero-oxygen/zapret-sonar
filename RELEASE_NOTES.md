@@ -1,3 +1,11 @@
+## Кого касается
+
+Установок zapret-sonar 1.x с SELinux в режиме enforcing (Fedora), которые переходят на zapret2, и пользователей 2.0.0, у которых миграция на Fedora не запускалась.
+
+## Как обновиться
+
+С 2.0.0: `sonar self-update`. Движок zapret2 и стратегии Flowseal при этом не меняются. Для миграции с 1.x: `sonar self-update --version 2.0.1` на 1.4.1, затем `sudo sonar migrate`.
+
 ## Изменения
 
 - Миграция zapret-sonar 1.x на zapret2 теперь работает и на системах с SELinux в режиме enforcing (Fedora). После установки движка и при откате контексты `/opt/zapret` и systemd-юнита восстанавливаются через `restorecon` до запуска сервиса. Если SELinux активен, а `restorecon` недоступен, миграция останавливается до изменения установки.
@@ -5,7 +13,6 @@
 - В README.en исправлен путь к `blockcheck2.sh`.
 - Версия 2.0.1.
 
-Обновление с 2.0.0: `sonar self-update`. Движок zapret2 и стратегии Flowseal при этом не меняются.
 
 ## English summary
 

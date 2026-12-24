@@ -1,47 +1,78 @@
-# zapret-sonar
-
-[Русский](README.md) | [English](README.en.md)
-
-[![CI](https://github.com/zero-oxygen/zapret-sonar/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zero-oxygen/zapret-sonar/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/zero-oxygen/zapret-sonar?sort=semver)](https://github.com/zero-oxygen/zapret-sonar/releases/latest)
-[![License](https://img.shields.io/github/license/zero-oxygen/zapret-sonar)](LICENSE)
-
 <p align="center">
-  <img src=".github/social-preview.png" alt="zapret-sonar" width="640">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/wordmark-wide.png">
+    <img src=".github/assets/wordmark-wide-light.png" alt="zapret-sonar" width="760">
+  </picture>
 </p>
 
-Обёртка для [zapret2](https://github.com/bol-van/zapret2) на Linux с `systemd`, со стратегиями [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x. Переводит `.bat`-стратегии Flowseal (profiles + Lua) в аргументы `nfqws2` и управляет установкой, подбором, проверкой и обновлением.
+<h1 align="center">zapret-sonar</h1>
+
+<p align="center">
+  <strong>Подбор стратегий <a href="https://github.com/Flowseal/zapret-discord-youtube">Flowseal</a> для <a href="https://github.com/bol-van/zapret2">zapret2</a> на Linux</strong>
+</p>
+
+<p align="center">
+  TUI на fzf · проверка регрессий · безопасные обновления
+</p>
+
+<p align="center">
+  <a href="README.md">Русский</a> | <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/zero-oxygen/zapret-sonar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zero-oxygen/zapret-sonar/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/zero-oxygen/zapret-sonar/releases/latest"><img src="https://img.shields.io/github/v/release/zero-oxygen/zapret-sonar?style=flat-square&sort=semver" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zero-oxygen/zapret-sonar?style=flat-square" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/tested_on-grey?style=flat-square" alt="tested on">
+  <img src="https://img.shields.io/badge/Arch_Linux-1793D1?style=flat-square&logo=archlinux&logoColor=white" alt="Arch Linux">
+  <img src="https://img.shields.io/badge/Fedora-51A2DA?style=flat-square&logo=fedora&logoColor=white" alt="Fedora">
+  <img src="https://img.shields.io/badge/Ubuntu-E95420?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu">
+</p>
+
+<p align="center">
+  <a href="#быстрый-старт">Быстрый старт</a> · <a href="#команды">Команды</a> · <a href="#tui">TUI</a> · <a href="#если-не-заработало">Если не заработало</a>
+</p>
+
+<p align="center">
+  <img src="screenshots/demo.gif" alt="Демо sonar-tui: запуск, выбор стратегии и просмотр параметров" width="100%">
+</p>
+
+<p align="center">
+  Демо. Запуск <code>sonar-tui</code>, выбор стратегии и просмотр её параметров.
+</p>
+
+## Что это
+
+Linux-обёртка над [zapret2](https://github.com/bol-van/zapret2) (`nfqws2`) со стратегиями [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) 2.x. Переводит `.bat`-стратегии и Lua-профили в аргументы `nfqws2`, управляет установкой, подбором, проверкой и обновлением.
+
+- GNU/Linux с `systemd`, `nfqws2` и nftables (iptables-legacy поддерживается как вторичный режим).
+- Не VPN и не прокси: трафик не отправляется на сторонний сервер.
+- Стратегии и списки приходят из Flowseal; результат зависит от провайдера, вида блокировки и протокола.
+- `sonar check` проверяет HTTP/CDN-цели и при поддержке `curl` отдельно пробует Discord через HTTP/3 без TCP fallback. Успех не доказывает работу Discord Voice, видео YouTube или самого механизма zapret.
+- Профили `Youtube`/`Googlevideo` в Flowseal 2.0.0 ломают TLS у не-браузерных клиентов (Python, yt-dlp, медиаплееры), если провайдер не блокирует YouTube напрямую. Если такие клиенты не работают, выберите стратегию без профиля Youtube, например `general (ALT5).bat`, и проверьте `sonar check`.
 
 > Версия 2.0.1 работает на zapret2 и Flowseal 2.x. Чтобы перевести установку zapret-sonar 1.x (zapret v1, Flowseal 1.x), на 1.4.1 выполните `sonar self-update --version 2.0.1`, затем `sudo sonar migrate`. Подробнее: [Миграция с 1.x](#миграция-с-1x-zapret-v1).
-
-## Навигация
-
-- [Быстрый старт](#быстрый-старт)
-- [Миграция с 1.x](#миграция-с-1x-zapret-v1)
-- [Что это и что это не](#что-это-и-что-это-не)
-- [Если не заработало](#если-не-заработало)
-- [Требования](#требования)
-- [Команды](#команды)
-- [TUI](#tui)
-- [Обновления и восстановление](#обновления-и-восстановление)
-- [Ограничения проверок](#ограничения-проверок)
 
 ## Быстрый старт
 
 Перед запуском учтите: `sudo sonar try --keep` временно останавливает и многократно перезапускает сервис. На сервере или удалённой машине это может прервать текущие соединения.
 
-`install.sh` скачивает `zapret2` и стратегии Flowseal 2.x из GitHub, проверяет бинарники, устанавливает их в `/opt/zapret` и создаёт systemd-сервис. Автозапуск не включается автоматически: сначала нужно подобрать стратегию.
+`install.sh` скачивает `zapret2` и стратегии Flowseal 2.x из GitHub, проверяет бинарники, устанавливает их в `/opt/zapret` и создаёт systemd-сервис. Автозапуск не включается автоматически.
 
 ```bash
-git clone https://github.com/zero-oxygen/zapret-sonar.git
+git clone --branch v2.0.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git
 cd zapret-sonar
 sudo ./install.sh
 sudo sonar try --keep
 sonar check
+# необязательно, после ручной проверки:
 sudo sonar enable
 ```
 
-`try --keep` оставляет первую стратегию, прошедшую HTTP-проверки без обнаруженных регрессий. Это не означает, что она объективно лучшая для всех сайтов и протоколов. `enable` включает автозапуск уже настроенного сервиса.
+`try --keep` оставляет первую стратегию, прошедшую HTTP-проверки без обнаруженных регрессий. Это не значит, что она объективно лучшая для всех сайтов и протоколов. `enable` включает автозапуск уже настроенного сервиса.
 
 `sonar check` только читает состояние и выполняет сетевые проверки, поэтому обычно не требует `sudo`. `sudo sonar enable` меняет systemd-autostart и требует права root.
 
@@ -52,23 +83,10 @@ sudo sonar enable
 Установка zapret-sonar 1.x переводится на zapret2 и Flowseal 2.x без ручной переустановки:
 
 1. На zapret-sonar 1.4.1 выполните `sonar self-update --version 2.0.1`. Он обновит только код обёртки до 2.0.1, движок останется zapret v1.
-2. Затем выполните `sudo sonar migrate` (или ещё раз `sonar self-update`). Команда скачает и проверит zapret2 v1.0.9 и Flowseal 2.0.0, сохранит дерево `/opt/zapret` и systemd-юнит в `/var/backups/zapret-sonar/pre-v2-*`, перенесёт пользовательские списки и режимы, пересоберёт конфиг для прежней стратегии и запустит сервис, если он работал. При сбое установка и юнит восстанавливаются из бэкапа.
+2. Затем выполните `sudo sonar migrate` (или ещё раз `sonar self-update`). Команда скачает и проверит zapret2 v1.0.9 и Flowseal 2.0.0, сохранит дерево `/opt/zapret` и systemd-юнит в `/var/backups/zapret-sonar/pre-v2-*` (режим 600), перенесёт пользовательские списки и режимы, пересоберёт конфиг для прежней стратегии и запустит сервис, если он работал. При сбое установка и юнит восстанавливаются из бэкапа.
 3. Если сервис работал, а прежней стратегии нет в Flowseal 2.0.0 или конфиг для неё не собирается, миграция отменяется и возвращает прежнюю установку. Если сервис был остановлен, установка останется без активного конфига: выберите стратегию заново (`sudo sonar try --keep`).
 
-Перед миграцией полезно сохранить текущее состояние (`sonar export-diagnostic`, копия `config`, `*-user.txt`).
-
-## Что это и что это не
-
-- GNU/Linux-инструмент, ориентированный на `systemd`, `nfqws2` и nftables.
-- Нужен Linux с `systemd`; OpenRC, runit, s6, dinit и другие init-системы сейчас не поддерживаются.
-- Не VPN и не прокси: трафик не отправляется на сторонний сервер.
-- Совместимость проверена с zapret2 v1.0.9 и Flowseal 2.0.0 (все 24 стратегии). Стратегии из других версий ряда Flowseal 2.x могут содержать неподдерживаемые конструкции: транслятор откажет с указанием файла и элемента и не изменит активный набор.
-- Профили `Youtube`/`Googlevideo` в Flowseal 2.0.0 ломают TLS у не-браузерных клиентов (Python, yt-dlp, медиаплееры), если провайдер не блокирует YouTube напрямую: браузеры и curl проходят из-за другого ClientHello. Если такие клиенты не работают, выберите стратегию без профиля Youtube (например, `general (ALT5).bat`) и проверьте `sonar check`.
-- Не самостоятельный набор стратегий: стратегии и списки приходят из Flowseal.
-- Результат зависит от провайдера, вида блокировки и конкретного протокола.
-- Не устанавливайте поверх другого zapret: процессы и правила NFQUEUE будут конфликтовать.
-- Для осознанной миграции неуправляемой установки zapret v1 (не zapret-sonar) используйте `sudo env MIGRATE_ZAPRET=1 ./install.sh`; без этого установщик остановится. Управляемая установка zapret-sonar 1.x переводится по шагам из раздела [Миграция с 1.x](#миграция-с-1x-zapret-v1).
-- `sonar check` проверяет HTTP/CDN-цели и, при поддержке установленным `curl`, отдельно пробует Discord через HTTP/3 без TCP fallback. Успех не доказывает работу Discord Voice, видео YouTube или именно механизма zapret.
+Перед миграцией полезно сохранить текущее состояние (`sonar export-diagnostic`, копия `config`, `*-user.txt`). Неуправляемую установку zapret v1 (не zapret-sonar) установщик не перезаписывает: сохраните и уберите её вручную, затем повторите `./install.sh`.
 
 ## Если не заработало
 
@@ -94,7 +112,6 @@ sonar log
 - bash 4+, curl, tar, sha256sum, flock, iproute2 и стандартные GNU coreutils/findutils/grep/sed;
 - nftables (рекомендуется) или iptables вместе с `ipset` и `ip6tables`;
 - `restorecon` из policycoreutils на системах с активным SELinux;
-- `unzip` нужен только для fallback-обновления Flowseal из ZIP-архива;
 - fzf для TUI (опционально);
 - git для показанного способа установки.
 
@@ -125,7 +142,7 @@ Bash completion: `source contrib/bash-completion.sh` или установите
 | `sonar log [-f] [период]` | Показать журнал systemd |
 | `sonar --debug <команда>` | Включить shell trace и подробный curl |
 
-`PASS` означает успешную конкретную проверку, `FAIL` означает ошибку, а `NOT CHECKED` означает, что проверка не дала осмысленного результата. Непроверенная цель не считается пройденной, но сама по себе не делает команду ошибочной; ненулевой код возвращается при наличии `FAIL`. `--json` сохраняет совместимую schema v1 с полем `skipped`, а `--json-v2` возвращает `not_checked` и результаты категорий `http`, `content`, `speed`, `quic`.
+`PASS` означает успешную конкретную проверку, `FAIL` означает ошибку, а `NOT CHECKED` означает, что проверка не дала осмысленного результата. Непроверенная цель не считается пройденной, но сама по себе не делает команду ошибочной; ненулевой код возвращается при наличии `FAIL`. `--json` сохраняет совместимую schema v1 с полем `skipped`, а `--json-v2` возвращает `not_checked` и результаты категорий `http`, `content`, `speed`, `quic`. Для цели скорости ответы 5xx, таймаут или незавершённый редирект дают `NOT CHECKED` после повтора, а не ложный `FAIL`.
 
 QUIC probe использует `curl --http3-only` и отключает proxy, чтобы TCP fallback не дал ложный успех. Если Discord не отвечает, проверяется контрольная HTTP/3-цель: её успех означает `FAIL` только для Discord, а общий сбой обеих целей даёт `NOT CHECKED`. Такой результат показывает различие сетевых путей, но сам по себе не доказывает фильтрацию. Discord Voice/STUN этим probe не проверяется.
 
@@ -153,7 +170,7 @@ QUIC probe использует `curl --http3-only` и отключает proxy,
 | `sudo sonar rollback [snapshot]` | Переключиться на предыдущий или выбранный snapshot Flowseal |
 | `sudo sonar start\|stop\|restart` | Управлять сервисом |
 | `sudo sonar enable\|disable` | Управлять автозапуском |
-| `sudo sonar uninstall` | Полностью удалить сервис и `/opt/zapret` |
+| `sudo sonar uninstall` | Полностью удалить сервис и `/opt/zapret` (пользовательские данные сначала сохраняются в бэкап) |
 
 ## TUI
 
@@ -165,12 +182,10 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 
 В разделе настроек доступны добавление, просмотр и удаление пользовательских сайтов, обновление Flowseal, откат snapshots, обновление движка и самого zapret-sonar.
 
-<img src="screenshots/tui-main-menu.png" alt="Главное меню" width="700">
+<img src="screenshots/tui-strategy-preview.png" alt="Выбор стратегии с preview" width="700">
 
 <details>
 <summary>Остальные скриншоты</summary>
-
-<img src="screenshots/tui-strategy-preview.png" alt="Выбор стратегии с preview" width="700">
 
 <img src="screenshots/sonar-check.png" alt="sonar check" width="700">
 
@@ -178,41 +193,47 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 
 <img src="screenshots/sonar-doctor.png" alt="sonar doctor" width="700">
 
+<img src="screenshots/tui-main-menu.png" alt="Главное меню" width="700">
+
 </details>
 
-## Как это работает
+## Обновления и откат
 
-```text
-.bat Flowseal 2.x (+ lua/) -> translate.sh -> NFQWS2_OPT -> nfqws2 --dry-run -> config -> systemctl restart
-```
-
-1. `lib/translate.sh` извлекает аргументы `winws2.exe`, подставляет `%BIN%`, `%LISTS%`, `%LUA%`, `%GameFilter*%` и `%YoutubeWS*%`, вырезает WinDivert-флаги (`--wf-*`) и отбрасывает Windows batch-команды.
-2. Результат проверяется на оставшиеся `%...%` и shell-метасимволы, поскольку config загружается от root.
-3. `nfqws2 --dry-run` разбирает аргументы, загружает Lua-скрипты и списки до изменения конфига.
-4. Конфиг записывается атомарно и содержит маркеры выбранной стратегии и режимов.
-5. Сервис перезапускается только после успешной проверки; при ошибке возвращаются прежний конфиг и состояние сервиса.
-6. `lib/zconfig.sh` дополнительно пишет `init.d/sysv/custom.d/50-sonar-udp-conntrack`. В POSTNAT-режиме zapret помечает сгенерированные копии как `notrack`: для TCP это безвредно, потому что десинк идёт после рукопожатия, а для UDP conntrack-запись не подтверждается, поэтому ответы не сопоставляются с соединением и режутся политикой firewall по умолчанию. Хук возвращает tracking только UDP-копиям нефрагментированного IPv4; TCP, IPv6 и фрагменты остаются нетронутыми. `sonar doctor` показывает, применён ли он.
-
-## Обновления и восстановление
-
-- Flowseal собирается в staging, затем весь набор переключается атомарным симлинком `flowseal-current`.
-- Версия фиксируется, а старые snapshots удаляются только после успешного применения активной стратегии.
+- Flowseal собирается в staging и переключается атомарным симлинком `flowseal-current`. Версия фиксируется, а старые snapshots удаляются только после успешного применения активной стратегии.
 - При ошибке возвращается предыдущий набор, повторно проверяются конфиг и сервис, а неполное восстановление сообщается явно.
-- Переустановка сначала пересобирает старый конфиг с новыми путями и только затем удаляет legacy-каталоги.
-- Установщик и обновление движка создают резервные копии и восстанавливают предыдущее состояние при ошибке; остановленный до обновления сервис остаётся остановленным.
-- Фоновый update-check хранит пользовательский кэш в `${XDG_CACHE_HOME:-~/.cache}/zapret-sonar`; lock изменяющих операций находится в `/run/zapret-sonar`.
+- `sonar update` и `sonar upgrade` сохраняют исходное состояние сервиса: остановленный сервис остаётся остановленным, при сбое выполняется откат набора или дерева движка.
+- Миграция 1.x → 2.x при сбое автоматически восстанавливает прежнюю установку и systemd-юнит из `pre-v2-*`.
+- Если Flowseal временно недоступен, текущий набор продолжает работать. Посмотрите сохранённые версии через `sonar snapshots` и переключитесь командой `sudo sonar rollback [snapshot]`.
 
-Если Flowseal временно недоступен, текущий набор продолжает работать. Посмотрите сохранённые версии через `sonar snapshots` и переключитесь командой `sudo sonar rollback [snapshot]`. Для полной переустановки zapret-sonar используйте checkout или source archive нужного GitHub-тега и запустите `install.sh`; runtime asset `zapret-sonar-v*.tar.gz` предназначен для `sonar self-update` и не содержит установщик. Рабочий сервисный конфиг установщик сохраняет.
+Ручной возврат с 2.x на 1.x не имеет отдельного механизма хранения v1 runtime. Бэкап миграции лежит в `/var/backups/zapret-sonar/pre-v2-<время>.tar.gz` (режим 600), рядом лежит `pre-v2-<время>.tar.gz.unit.tar` или отметка `pre-v2-<время>.tar.gz.unit.absent`.
 
-## Безопасность
+1. Сначала проверьте целостность бэкапа и наличие файла/отметки юнита. Подставьте фактическое имя файла (его покажет `ls /var/backups/zapret-sonar/pre-v2-*.tar.gz`) в переменную `backup` и убедитесь, что команда не вывела ошибку, прежде чем что-либо удалять:
+   ```bash
+   backup="/var/backups/zapret-sonar/pre-v2-<время>.tar.gz"
+   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
+     && { sudo tar -tf "$backup.unit.tar" >/dev/null 2>&1 || sudo test -f "$backup.unit.absent"; } \
+     || echo 'backup missing or corrupted: fix before uninstalling'
+   ```
+2. Остановите сервис и удалите установку 2.x: `sudo sonar uninstall` (он предварительно сохранит пользовательские данные) либо очистите `/opt/zapret` и systemd-юнит вручную.
+3. Установите zapret-sonar 1.4.1 из тега: `git clone --branch v1.4.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git zapret-sonar-1.4.1 && cd zapret-sonar-1.4.1 && sudo ./install.sh`.
+4. Замените установленное дерево набором из бэкапа, сохранив wrapper 1.4.1; перед очисткой дерева ещё раз проверяются архив и наличие данных юнита:
+   ```bash
+   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
+     && { sudo test -f "$backup.unit.tar" || sudo test -f "$backup.unit.absent"; } \
+     && sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
+     && sudo tar -xzf "$backup" -C /opt/zapret \
+     && sudo chown -R root:root /opt/zapret
+   ```
+5. Верните systemd-юнит: если есть `"$backup.unit.tar"`, распакуйте его в `/etc/systemd/system` (`sudo tar -xpf "$backup.unit.tar" -C /etc/systemd/system`); если есть `"$backup.unit.absent"`, удалите `/etc/systemd/system/zapret.service`. На системах с SELinux выполните `sudo restorecon -R -x /opt/zapret` и, когда юнит есть, `sudo restorecon /etc/systemd/system/zapret.service`.
+6. Выполните `sudo systemctl daemon-reload` и, если юнит восстановлен, `sudo systemctl start zapret`.
 
-- Файлы установки в `/opt` принадлежат root; `sudoers` не изменяется.
-- Исполняемый shell-конфиг создаётся только из санитизированной стратегии.
-- Бинарники zapret2 (`nfqws2`, `ip2net`, `mdig`) сверяются с `sha256sum.txt` upstream-релиза; `lua/`, `init.d/` и `common/` в него не входят и загружаются по TLS.
-- Self-update использует собственный release archive и `SHA256SUMS`, проверяет структуру и синтаксис до атомарного переключения версии.
-- Release asset собирается воспроизводимо только после тестов точного коммита тега. GitHub Actions проверяет коммит тега, собирает архив и создаёт черновик релиза. Релиз публикуется вручную.
-- У Flowseal нет опубликованного checksum-файла; архив загружается по TLS и проверяется структурно.
-- Все операции, изменяющие конфиг, списки, snapshots, бинарники или сервис, используют общий root-owned lock.
+Архивы бэкапа доступны только root.
+
+Для полной переустановки zapret-sonar используйте checkout или source archive нужного GitHub-тега и запустите `install.sh`; runtime asset `zapret-sonar-v*.tar.gz` предназначен для `sonar self-update` и не содержит установщик. Рабочий сервисный конфиг установщик сохраняет.
+
+## Удаление
+
+`sudo sonar uninstall` сохраняет `config`, `config.orig` и пользовательские `*-user.txt` в `/var/backups/zapret-sonar/uninstall-<время>.tar.gz` (режим 600), затем удаляет сервис, unit, правила, симлинки и весь `/opt/zapret`, включая snapshots. Путь к бэкапу печатается перед удалением.
 
 ## Ограничения проверок
 
@@ -222,11 +243,32 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 - ClientHello curl отличается от браузерного, включая многопакетный TLS.
 - `check` может пройти и без zapret, если цели доступны у провайдера; дифференциальную оценку делает `try` относительно baseline.
 
-## Удаление
+<details>
+<summary>Как это работает, безопасность и структура</summary>
 
-`sudo sonar uninstall` удаляет сервис, unit, правила, симлинки и весь `/opt/zapret`, включая `config`, `config.orig`, snapshots и пользовательские `*-user.txt`. Скопируйте нужные данные заранее.
+```text
+.bat Flowseal 2.x (+ lua/) -> translate.sh -> NFQWS2_OPT -> nfqws2 --dry-run -> config -> systemctl restart
+```
 
-## Структура
+1. `lib/translate.sh` извлекает аргументы `winws2.exe`, подставляет `%BIN%`, `%LISTS%`, `%LUA%`, `%GameFilter*%` и `%YoutubeWS*%`, вырезает WinDivert-флаги (`--wf-*`) и отбрасывает Windows batch-команды.
+2. Результат проверяется на оставшиеся `%...%` и shell-метасимволы, поскольку config загружается от root.
+3. `nfqws2 --dry-run` разбирает аргументы, загружает Lua-скрипты и списки до изменения конфига.
+4. Конфиг записывается атомарно и содержит маркеры выбранной стратегии и режимов. Выбранный `FWTYPE` сохраняется между применениями.
+5. Сервис перезапускается только после успешной проверки; при ошибке возвращаются прежний конфиг и состояние сервиса.
+6. `lib/zconfig.sh` пишет `init.d/sysv/custom.d/50-sonar-udp-conntrack`: в POSTNAT-режиме zapret помечает сгенерированные копии как `notrack`, и без хука UDP-ответы не сопоставляются с соединением и режутся политикой firewall. Хук возвращает tracking только UDP-копиям нефрагментированного IPv4; `sonar doctor` показывает, применён ли он.
+
+Безопасность:
+
+- Файлы установки в `/opt` принадлежат root; `sudoers` не изменяется.
+- Исполняемый shell-конфиг создаётся только из санитизированной стратегии.
+- Бинарники zapret2 (`nfqws2`, `ip2net`, `mdig`) сверяются с `sha256sum.txt` upstream-релиза; `lua/`, `init.d/` и `common/` в него не входят и загружаются по TLS.
+- Архивы Flowseal и zapret2 структурно проверяются до распаковки: отвергаются ссылки, неожиданные типы и пути вне дерева; распаковка идёт без сохранения чужих владельцев и прав, а бинарники zapret2 затем сверяются с `sha256sum.txt`.
+- Self-update использует собственный release archive и `SHA256SUMS`, проверяет структуру и синтаксис до атомарного переключения версии.
+- Release asset собирается воспроизводимо только после тестов точного коммита тега. GitHub Actions проверяет коммит тега, собирает архив и создаёт черновик релиза. Релиз публикуется вручную.
+- У Flowseal нет опубликованного checksum-файла; архив загружается по TLS и проверяется структурно.
+- Все операции, изменяющие конфиг, списки, snapshots, бинарники или сервис, используют общий root-owned lock.
+
+Структура:
 
 ```text
 zapret-sonar                 CLI
@@ -236,6 +278,7 @@ lib/translate.sh             парсер .bat -> NFQWS2_OPT
 lib/zconfig.sh               генерация конфига и ipset-режимы
 lib/health.sh                HTTP/content checks, baseline и scoring
 lib/flowseal.sh              staging, activation, rollback и pruning
+lib/migrate.sh               миграция zapret v1 -> zapret2
 tests/                       smoke, safety и pinned Flowseal tests
 tests/vm/                    lifecycle-тесты в изолированных VM
 schemas/                     версионированные JSON Schema для машинного вывода
@@ -243,6 +286,8 @@ scripts/build-release.sh     сборка проверяемого release asset
 .github/workflows/ci.yml     ShellCheck, syntax и regression tests
 contrib/bash-completion.sh   completion для bash
 ```
+
+</details>
 
 ## Благодарности
 

@@ -29,7 +29,7 @@ printf '203.0.113.113/32\n' > "$TEST_DIR/source/lists/ipset-all.txt"
 cat > "$ZAPRET_BASE/nfq2/nfqws2" <<EOF
 #!/usr/bin/env bash
 printf 'called\n' > "$TEST_DIR/nfqws-called"
-exit 1
+exit 0
 EOF
 chmod +x "$ZAPRET_BASE/nfq2/nfqws2"
 
@@ -40,6 +40,16 @@ acquire_install_lock
 install_flowseal "$TEST_DIR/source"
 [[ -d "$ZAPRET_BASE/flowseal-lists" ]]
 
+# Проверка стратегий проходит через nfqws2 --dry-run; для сценария сбоя
+# пересборки конфига делаем бинарник отвергающим аргументы.
+cat > "$ZAPRET_BASE/nfq2/nfqws2" <<EOF
+#!/usr/bin/env bash
+printf 'called\n' > "$TEST_DIR/nfqws-called"
+exit 1
+EOF
+chmod +x "$ZAPRET_BASE/nfq2/nfqws2"
+
+rm -f "$TEST_DIR/nfqws-called"
 cat > "$ZAPRET_BASE/zapret-sonar/zapret-sonar" <<EOF
 #!/usr/bin/env bash
 exec env ZF_ZAPRET_BASE="$ZAPRET_BASE" ZF_RUNTIME_DIR="$ZF_RUNTIME_DIR" \\
@@ -55,6 +65,12 @@ fi
 (( EUID != 0 )) || [[ -f "$TEST_DIR/nfqws-called" ]]
 printf 'PASS: failed real _render preserves legacy directories\n'
 
+cat > "$ZAPRET_BASE/nfq2/nfqws2" <<EOF
+#!/usr/bin/env bash
+printf 'called\n' > "$TEST_DIR/nfqws-called"
+exit 0
+EOF
+chmod +x "$ZAPRET_BASE/nfq2/nfqws2"
 install_flowseal "$TEST_DIR/source"
 cat > "$ZAPRET_BASE/zapret-sonar/zapret-sonar" <<'EOF'
 #!/usr/bin/env bash
@@ -100,6 +116,8 @@ INSTALL_HAD_BASE=0
 INSTALL_SERVICE_ACTIVE=0
 printf 'old-unit\n' > "$INSTALL_UNIT"
 backup_current_install
+# shellcheck disable=SC2034
+INSTALL_MUTATED=1
 printf 'new-base\n' > "$ZAPRET_BASE/marker"
 ln -sfn /new/target "$BIN_DEST/sonar"
 printf 'new-unit\n' > "$INSTALL_UNIT"
@@ -115,6 +133,7 @@ getenforce() { printf 'Enforcing\n'; }
 restorecon() { restore_calls+=("$*"); }
 ZAPRET_BASE="$TEST_DIR/selinux-zapret"
 INSTALL_UNIT="$TEST_DIR/selinux-zapret.service"
+: > "$INSTALL_UNIT"
 restore_security_contexts
 [[ "${restore_calls[0]}" == "-R -x $ZAPRET_BASE" ]]
 [[ "${restore_calls[1]}" == "$INSTALL_UNIT" ]]
@@ -139,3 +158,26 @@ grep -Fq 'ZF_BIN_DEST="${ZF_BIN_DEST:-'"$BIN_DEST"'}"' "$ZAPRET_BASE/zapret-sona
 [[ "$(readlink -f "$BIN_DEST/sonar")" == "$ZAPRET_BASE/zapret-sonar/zapret-sonar" ]]
 grep -Fq -- '--install-root "$root"' "$ZAPRET_BASE/zapret-sonar/zapret-sonar"
 printf 'PASS: installer creates versioned application layout and stable launchers\n'
+
+# BIN_DEST: чужой канонический файл не перезаписывается; чужой короткий
+# алиас остаётся нетронутым.
+collision_root="$TEST_DIR/collision-case"
+mkdir -p "$collision_root/zapret" "$collision_root/bin"
+printf 'foreign-canonical\n' > "$collision_root/bin/zapret-sonar"
+ZAPRET_BASE="$collision_root/zapret"
+BIN_DEST="$collision_root/bin"
+SERVICE_NAME=zapret-collision
+set +e
+out=$( ( install_flow ) 2>&1 ); rc=$?
+set -e
+(( rc != 0 ))
+[[ "$out" == *'уже занята другим файлом или ссылкой'* ]]
+[[ "$(cat "$BIN_DEST/zapret-sonar")" == 'foreign-canonical' ]]
+printf 'PASS: installer refuses to overwrite foreign canonical command\n'
+
+rm -f "$BIN_DEST/zapret-sonar"
+printf 'foreign-sonar\n' > "$BIN_DEST/sonar"
+install_flow >/dev/null
+[[ "$(cat "$BIN_DEST/sonar")" == 'foreign-sonar' ]]
+[[ -L "$BIN_DEST/zapret-sonar" && -L "$BIN_DEST/zapret-sonar-tui" ]]
+printf 'PASS: installer leaves a foreign short alias untouched\n'
