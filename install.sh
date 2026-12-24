@@ -561,6 +561,7 @@ install_flowseal() {
 
     rm -rf "$stage"
     zf_prepare_flowseal_tree "$src" "$stage" "$old_lists" || die "не удалось подготовить набор Flowseal"
+    # shellcheck disable=SC2034 # читается zf_validate_flowseal_tree из lib/flowseal.sh
     ZF_NFQWS="$ZAPRET_BASE/nfq2/nfqws2"
     if ! zf_validate_flowseal_tree "$stage"; then
         rm -rf "$stage"
