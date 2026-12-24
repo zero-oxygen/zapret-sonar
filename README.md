@@ -210,19 +210,36 @@ TUI на [fzf](https://github.com/junegunn/fzf) показывает состо�
 1. Сначала проверьте целостность бэкапа и наличие файла/отметки юнита. Подставьте фактическое имя файла (его покажет `ls /var/backups/zapret-sonar/pre-v2-*.tar.gz`) в переменную `backup` и убедитесь, что команда не вывела ошибку, прежде чем что-либо удалять:
    ```bash
    backup="/var/backups/zapret-sonar/pre-v2-<время>.tar.gz"
-   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
-     || echo 'backup missing or corrupted: fix before uninstalling'
+   unit_ok=0
+   if sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null; then
+     if sudo test -f "$backup.unit.tar"; then
+       list=$(sudo tar -tf "$backup.unit.tar" 2>/dev/null) && grep -Fxq zapret.service <<< "$list" && unit_ok=1
+     elif sudo test -f "$backup.unit.absent"; then
+       unit_ok=1
+     fi
+   fi
+   (( unit_ok )) || echo 'backup missing or corrupted: fix before uninstalling'
    ```
 2. Остановите сервис и удалите установку 2.x: `sudo sonar uninstall` (он предварительно сохранит пользовательские данные) либо очистите `/opt/zapret` и systemd-юнит вручную.
 3. Установите zapret-sonar 1.4.1 из тега: `git clone --branch v1.4.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git zapret-sonar-1.4.1 && cd zapret-sonar-1.4.1 && sudo ./install.sh`.
 4. Замените установленное дерево набором из бэкапа, сохранив wrapper 1.4.1; перед очисткой дерева ещё раз проверяются архив и наличие данных юнита:
    ```bash
-   sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null \
-     && { sudo tar -tf "$backup.unit.tar" 2>/dev/null | grep -qx zapret.service || sudo test -f "$backup.unit.absent"; } \
-     && sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
-     && sudo tar -xzf "$backup" -C /opt/zapret \
-     && sudo chown -R root:root /opt/zapret
+   backup="/var/backups/zapret-sonar/pre-v2-<время>.tar.gz"
+   unit_ok=0
+   if sudo test -f "$backup" && sudo tar -tzf "$backup" >/dev/null; then
+     if sudo test -f "$backup.unit.tar"; then
+       list=$(sudo tar -tf "$backup.unit.tar" 2>/dev/null) && grep -Fxq zapret.service <<< "$list" && unit_ok=1
+     elif sudo test -f "$backup.unit.absent"; then
+       unit_ok=1
+     fi
+   fi
+   if (( unit_ok )); then
+     sudo find /opt/zapret -mindepth 1 -maxdepth 1 ! -name zapret-sonar -exec rm -rf -- {} + \
+       && sudo tar -xzf "$backup" -C /opt/zapret \
+       && sudo chown -R root:root /opt/zapret
+   else
+     echo 'backup missing or corrupted: tree not cleaned'
+   fi
    ```
 5. Верните systemd-юнит: если есть `"$backup.unit.tar"`, распакуйте его в `/etc/systemd/system` (`sudo tar -xpf "$backup.unit.tar" -C /etc/systemd/system`); если есть `"$backup.unit.absent"`, удалите `/etc/systemd/system/zapret.service`. На системах с SELinux выполните `sudo restorecon -R -x /opt/zapret` и, когда юнит есть, `sudo restorecon /etc/systemd/system/zapret.service`.
 6. Выполните `sudo systemctl daemon-reload` и, если юнит восстановлен, `sudo systemctl start zapret`.
