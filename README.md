@@ -54,7 +54,7 @@ Linux-обёртка над [zapret2](https://github.com/bol-van/zapret2) (`nfqw
 - `sonar check` проверяет HTTP/CDN-цели и при поддержке `curl` отдельно пробует Discord через HTTP/3 без TCP fallback. Успех не доказывает работу Discord Voice, видео YouTube или самого механизма zapret.
 - Профили `Youtube`/`Googlevideo` в Flowseal 2.0.0 ломают TLS у не-браузерных клиентов (Python, yt-dlp, медиаплееры), если провайдер не блокирует YouTube напрямую. Если такие клиенты не работают, выберите стратегию без профиля Youtube, например `general (ALT5).bat`, и проверьте `sonar check`.
 
-> Версия 2.0.1 работает на zapret2 и Flowseal 2.x. Чтобы перевести установку zapret-sonar 1.x (zapret v1, Flowseal 1.x), на 1.4.1 выполните `sonar self-update --version 2.0.1`, затем `sudo sonar migrate`. Подробнее: [Миграция с 1.x](#миграция-с-1x-zapret-v1).
+> Версия 2.1.0 работает на zapret2 и Flowseal 2.x. Чтобы перевести установку zapret-sonar 1.x (zapret v1, Flowseal 1.x), на 1.4.1 выполните `sonar self-update --version 2.1.0`, затем `sudo sonar migrate`. Подробнее: [Миграция с 1.x](#миграция-с-1x-zapret-v1).
 
 ## Быстрый старт
 
@@ -63,7 +63,7 @@ Linux-обёртка над [zapret2](https://github.com/bol-van/zapret2) (`nfqw
 `install.sh` скачивает `zapret2` и стратегии Flowseal 2.x из GitHub, проверяет бинарники, устанавливает их в `/opt/zapret` и создаёт systemd-сервис. Автозапуск не включается автоматически.
 
 ```bash
-git clone --branch v2.0.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git
+git clone --branch v2.1.0 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git
 cd zapret-sonar
 sudo ./install.sh
 sudo sonar try --keep
@@ -82,7 +82,7 @@ sudo sonar enable
 
 Установка zapret-sonar 1.x переводится на zapret2 и Flowseal 2.x без ручной переустановки:
 
-1. На zapret-sonar 1.4.1 выполните `sonar self-update --version 2.0.1`. Он обновит только код обёртки до 2.0.1, движок останется zapret v1.
+1. На zapret-sonar 1.4.1 выполните `sonar self-update --version 2.1.0`. Он обновит только код обёртки до 2.1.0, движок останется zapret v1.
 2. Затем выполните `sudo sonar migrate` (или ещё раз `sonar self-update`). Команда скачает и проверит zapret2 v1.0.9 и Flowseal 2.0.0, сохранит дерево `/opt/zapret` и systemd-юнит в `/var/backups/zapret-sonar/pre-v2-*` (режим 600), перенесёт пользовательские списки и режимы, пересоберёт конфиг для прежней стратегии и запустит сервис, если он работал. При сбое установка и юнит восстанавливаются из бэкапа.
 3. Если сервис работал, а прежней стратегии нет в Flowseal 2.0.0 или конфиг для неё не собирается, миграция отменяется и возвращает прежнюю установку. Если сервис был остановлен, установка останется без активного конфига: выберите стратегию заново (`sudo sonar try --keep`).
 

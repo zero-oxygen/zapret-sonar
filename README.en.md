@@ -54,7 +54,7 @@ A Linux wrapper for [zapret2](https://github.com/bol-van/zapret2) (`nfqws2`) bui
 - `sonar check` tests HTTP/CDN targets and, when supported by the installed `curl`, probes Discord over HTTP/3 without TCP fallback. Success does not prove that Discord Voice, YouTube video, or zapret itself is working.
 - Flowseal 2.0.0 `Youtube`/`Googlevideo` profiles break TLS for non-browser clients (Python, yt-dlp, media players) when the provider does not block YouTube directly. If such clients fail, pick a strategy without the Youtube profile, for example `general (ALT5).bat`, and run `sonar check`.
 
-> Version 2.0.1 runs on zapret2 and Flowseal 2.x. To migrate an existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x), run `sonar self-update --version 2.0.1` on 1.4.1, then `sudo sonar migrate`. See [Migration from 1.x](#migration-from-1x-zapret-v1).
+> Version 2.1.0 runs on zapret2 and Flowseal 2.x. To migrate an existing zapret-sonar 1.x installation (zapret v1, Flowseal 1.x), run `sonar self-update --version 2.1.0` on 1.4.1, then `sudo sonar migrate`. See [Migration from 1.x](#migration-from-1x-zapret-v1).
 
 ## Quick start
 
@@ -63,7 +63,7 @@ Before running it, note that `sudo sonar try --keep` temporarily stops and repea
 `install.sh` downloads `zapret2` and Flowseal 2.x strategies from GitHub, verifies the binaries, installs them under `/opt/zapret`, and creates a systemd service. Autostart is not enabled automatically.
 
 ```bash
-git clone --branch v2.0.1 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git
+git clone --branch v2.1.0 --depth 1 https://github.com/zero-oxygen/zapret-sonar.git
 cd zapret-sonar
 sudo ./install.sh
 sudo sonar try --keep
@@ -82,7 +82,7 @@ The documented installation path intentionally uses a checkout instead of `curl 
 
 An existing zapret-sonar 1.x installation is moved to zapret2 and Flowseal 2.x without a manual reinstall:
 
-1. On zapret-sonar 1.4.1, run `sonar self-update --version 2.0.1`. It updates only the wrapper code to 2.0.1; the engine stays zapret v1.
+1. On zapret-sonar 1.4.1, run `sonar self-update --version 2.1.0`. It updates only the wrapper code to 2.1.0; the engine stays zapret v1.
 2. Then run `sudo sonar migrate` (or `sonar self-update` again). It downloads and verifies zapret2 v1.0.9 and Flowseal 2.0.0, saves `/opt/zapret` and the systemd unit under `/var/backups/zapret-sonar/pre-v2-*` (mode 600), preserves user lists and modes, rebuilds the config for the previous strategy, and starts the service if it was running. On failure the installation and unit are restored from the backup.
 3. If the service was running and the previous strategy is missing from Flowseal 2.0.0 or its config cannot be built, the migration is cancelled and the previous installation is restored. If the service was stopped, the migrated installation is left without a config; choose a strategy again (`sudo sonar try --keep`).
 
